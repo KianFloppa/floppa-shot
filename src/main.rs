@@ -48,6 +48,12 @@ fn main() {
                 let _ = system::uninstall();
                 return;
             }
+            #[cfg(windows)]
+            "--hooktest" => {
+                let ok = hotkey::selftest();
+                let _ = std::fs::write("hooktest.txt", if ok { "ok" } else { "failed" });
+                std::process::exit(if ok { 0 } else { 1 });
+            }
             "--version" => {
                 println!("Floppa Shot {VERSION}");
                 return;

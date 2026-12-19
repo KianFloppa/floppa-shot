@@ -53,6 +53,14 @@ jobs:
           $img = [System.Drawing.Image]::FromFile("$PWD\selftest.png")
           "selftest.png: $($img.Width) x $($img.Height)"
           if ($img.Width -ne 200 -or $img.Height -ne 120) { throw 'wrong size' }
+      - name: Print Screen test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # starts the keyboard hook, presses Print Screen and checks that Floppa Shot catches it
+          $p = Start-Process -FilePath target/release/FloppaShot.exe -ArgumentList '--hooktest' -PassThru -Wait
+          if (Test-Path hooktest.txt) { "hooktest: $(Get-Content hooktest.txt)" }
+          if ((Get-Content hooktest.txt -ErrorAction SilentlyContinue) -ne 'ok') { throw 'Print Screen was not caught' }
       - name: Rename
         shell: bash
         run: rm -f target/release/*.dll; mkdir -p out && cp "${{ matrix.file }}" "out/${{ matrix.name }}"

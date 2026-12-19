@@ -1448,6 +1448,9 @@ impl App {
                         if ui.checkbox(&mut self.settings.win_shift_s, "Win+Shift+S takes a screenshot with Floppa Shot").changed() {
                             crate::hotkey::WIN_SHIFT_S.store(self.settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
                         }
+                        if (self.settings.print_screen || self.settings.win_shift_s) && !crate::hotkey::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+                            ui.label(RichText::new("The key catcher isn't running, so Windows keeps the keys. Restart Floppa Shot; if it stays like this, the reason is in %APPDATA%\\FloppaShot\\last-error.txt.").color(Color32::from_rgb(0xE0, 0x70, 0x70)));
+                        }
                         ui.label(RichText::new("Floppa Shot waits in the background (tray icon) so the keys work instantly. It uses almost no memory and no CPU while it waits.").weak().small());
 
                         section(ui, "Make it your screenshot tool");

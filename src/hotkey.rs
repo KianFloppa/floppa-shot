@@ -13,6 +13,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub static PRINT_SCREEN: AtomicBool = AtomicBool::new(true);
 pub static WIN_SHIFT_S: AtomicBool = AtomicBool::new(true);
+/// test mode: also react to keys sent by a program (normal use ignores those)
+pub static ALLOW_INJECTED: AtomicBool = AtomicBool::new(false);
+/// whether the hook is in place
+pub static RUNNING: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static SHIFT_DOWN: AtomicBool = AtomicBool::new(false);
 static TOOK_WIN_COMBO: AtomicBool = AtomicBool::new(false);
@@ -21,7 +25,7 @@ static CALLBACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let k = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
-        let injected = k.flags & LLKHF_INJECTED != 0;
+        let injected = k.flags & LLKHF_INJECTED != 0 && !ALLOW_INJECTED.load(Ordering::Relaxed);
         let down = wp as u32 == WM_KEYDOWN || wp as u32 == WM_SYSKEYDOWN;
         let vk = k.vkCode as u16;
         match vk {
@@ -78,10 +82,17 @@ pub fn start(on_key: impl Fn() + Send + Sync + 'static) {
     std::thread::Builder::new()
         .name("keys".into())
         .spawn(|| unsafe {
-            let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), std::ptr::null_mut(), 0);
+            // a global hook needs this program's module handle; without it some Windows versions refuse it
+            let module = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+            let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module, 0);
             if h.is_null() {
+                let err = windows_sys::Win32::Foundation::GetLastError();
+                let msg = format!("The keyboard hook couldn't start (Windows error {err}), so Print Screen can't be taken over.\n");
+                let _ = std::fs::create_dir_all(crate::settings::config_dir());
+                let _ = std::fs::write(crate::settings::config_dir().join("last-error.txt"), &msg);
                 return;
             }
+            RUNNING.store(true, Ordering::Relaxed);
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&msg);
@@ -90,4 +101,34 @@ pub fn start(on_key: impl Fn() + Send + Sync + 'static) {
             UnhookWindowsHookEx(h);
         })
         .ok();
+}
+
+/// Automated test: hooks the keyboard, sends Print Screen, and reports whether Floppa Shot caught it.
+pub fn selftest() -> bool {
+    use std::sync::atomic::AtomicUsize;
+    static HITS: AtomicUsize = AtomicUsize::new(0);
+    ALLOW_INJECTED.store(true, Ordering::Relaxed);
+    start(|| {
+        HITS.fetch_add(1, Ordering::Relaxed);
+    });
+    for _ in 0..50 {
+        if RUNNING.load(Ordering::Relaxed) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if !RUNNING.load(Ordering::Relaxed) {
+        eprintln!("hooktest: the hook didn't start");
+        return false;
+    }
+    unsafe { tap(VK_SNAPSHOT) };
+    for _ in 0..40 {
+        if HITS.load(Ordering::Relaxed) > 0 {
+            println!("hooktest: Print Screen was caught");
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    eprintln!("hooktest: Print Screen was not caught");
+    false
 }
