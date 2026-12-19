@@ -109,6 +109,26 @@ mod win {
         Ok(())
     }
 
+    /// Windows opens its screen capture through the link "ms-screenclip:" (Print Screen, Win+Shift+S, the
+    /// Snipping Tool button). Registering Floppa Shot for that link for this user makes Windows open
+    /// Floppa Shot instead, even when Windows grabs the key itself. Off = Windows' own capture again.
+    pub fn set_screenclip_handler(on: bool) -> Result<(), String> {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let base = r"Software\Classes\ms-screenclip";
+        if !on {
+            let _ = hkcu.delete_subkey_all(base);
+            return Ok(());
+        }
+        let exe = target_exe();
+        let (k, _) = hkcu.create_subkey(base).map_err(|e| e.to_string())?;
+        k.set_value("", &"URL:Floppa Shot screen capture").map_err(|e| e.to_string())?;
+        k.set_value("URL Protocol", &"").map_err(|e| e.to_string())?;
+        k.set_value("FloppaShot", &"1").map_err(|e| e.to_string())?;
+        let (c, _) = k.create_subkey(r"shell\open\command").map_err(|e| e.to_string())?;
+        c.set_value("", &format!("\"{}\" --capture \"%1\"", exe.display())).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn install() -> Result<(), String> {
         let dir = install_dir();
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -146,12 +166,16 @@ mod win {
         if status().autostart {
             set_autostart(true)?; // point it at the installed copy
         }
+        if RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Classes\ms-screenclip").and_then(|k| k.get_value::<String, _>("FloppaShot")).is_ok() {
+            set_screenclip_handler(true)?; // point it at the installed copy
+        }
         Ok(())
     }
 
     pub fn uninstall() -> Result<(), String> {
         let _ = set_autostart(false);
         let _ = set_windows_print_screen(true);
+        let _ = set_screenclip_handler(false);
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let _ = hkcu.delete_subkey_all(UNINSTALL);
         let _ = std::fs::remove_file(start_menu_link());

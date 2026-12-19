@@ -58,6 +58,8 @@ fn main() {
                 println!("Floppa Shot {VERSION}");
                 return;
             }
+            // Windows' own capture link, redirected to Floppa Shot
+            other if other.to_ascii_lowercase().starts_with("ms-screenclip:") => args.capture = true,
             other if !other.starts_with("--") => args.open = Some(PathBuf::from(a)),
             _ => {}
         }

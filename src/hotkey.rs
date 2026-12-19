@@ -15,6 +15,8 @@ pub static PRINT_SCREEN: AtomicBool = AtomicBool::new(true);
 pub static WIN_SHIFT_S: AtomicBool = AtomicBool::new(true);
 /// test mode: also react to keys sent by a program (normal use ignores those)
 pub static ALLOW_INJECTED: AtomicBool = AtomicBool::new(false);
+/// when Print Screen or Win+Shift+S last reached Floppa Shot (seconds since 1970), shown in Settings
+pub static LAST_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// whether the hook is in place
 pub static RUNNING: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
@@ -39,12 +41,14 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             VK_SHIFT | VK_LSHIFT | VK_RSHIFT => SHIFT_DOWN.store(down, Ordering::Relaxed),
             VK_SNAPSHOT if !injected && PRINT_SCREEN.load(Ordering::Relaxed) && !WIN_DOWN.load(Ordering::Relaxed) => {
                 if down {
+                    seen();
                     fire();
                 }
                 return 1;
             }
             0x53 /* S */ if !injected && WIN_SHIFT_S.load(Ordering::Relaxed) && WIN_DOWN.load(Ordering::Relaxed) && SHIFT_DOWN.load(Ordering::Relaxed) => {
                 if down {
+                    seen();
                     TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
                     fire();
                 }
@@ -54,6 +58,11 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+}
+
+fn seen() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    LAST_SEEN.store(now, Ordering::Relaxed);
 }
 
 fn fire() {

@@ -61,6 +61,19 @@ jobs:
           $p = Start-Process -FilePath target/release/FloppaShot.exe -ArgumentList '--hooktest' -PassThru -Wait
           if (Test-Path hooktest.txt) { "hooktest: $(Get-Content hooktest.txt)" }
           if ((Get-Content hooktest.txt -ErrorAction SilentlyContinue) -ne 'ok') { throw 'Print Screen was not caught' }
+      - name: Windows capture link opens Floppa Shot (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # the same registration the app makes, but pointing at the self-test
+          $exe = (Resolve-Path target/release/FloppaShot.exe).Path
+          New-Item -Force 'HKCU:\Software\Classes\ms-screenclip\shell\open\command' | Out-Null
+          Set-ItemProperty 'HKCU:\Software\Classes\ms-screenclip' -Name '(default)' -Value 'URL:Floppa Shot screen capture'
+          Set-ItemProperty 'HKCU:\Software\Classes\ms-screenclip' -Name 'URL Protocol' -Value ''
+          Set-ItemProperty 'HKCU:\Software\Classes\ms-screenclip\shell\open\command' -Name '(default)' -Value "`"$exe`" --selftest `"$PWD\viaurl.png`""
+          Start-Process 'ms-screenclip:?source=PrintScreen'
+          for ($i = 0; $i -lt 60 -and -not (Test-Path viaurl.png); $i++) { Start-Sleep 1 }
+          if (Test-Path viaurl.png) { 'urltest: ms-screenclip opened Floppa Shot' } else { throw 'ms-screenclip did not open Floppa Shot' }
       - name: Rename
         shell: bash
         run: rm -f target/release/*.dll; mkdir -p out && cp "${{ matrix.file }}" "out/${{ matrix.name }}"

@@ -197,6 +197,10 @@ impl App {
         };
         app.load_history();
         #[cfg(windows)]
+        if args.selftest.is_none() {
+            let _ = system::set_screenclip_handler(app.settings.print_screen || app.settings.win_shift_s);
+        }
+        #[cfg(windows)]
         if app.settings.print_screen && app.status.windows_print_screen && args.selftest.is_none() {
             // otherwise Windows grabs Print Screen before Floppa Shot sees it
             let _ = system::set_windows_print_screen(false);
@@ -1444,10 +1448,21 @@ impl App {
                                 let _ = system::set_windows_print_screen(false);
                                 self.status = system::status();
                             }
+                            let _ = system::set_screenclip_handler(self.settings.print_screen || self.settings.win_shift_s);
                         }
                         if ui.checkbox(&mut self.settings.win_shift_s, "Win+Shift+S takes a screenshot with Floppa Shot").changed() {
                             crate::hotkey::WIN_SHIFT_S.store(self.settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
+                            let _ = system::set_screenclip_handler(self.settings.print_screen || self.settings.win_shift_s);
                         }
+                        let seen = crate::hotkey::LAST_SEEN.load(std::sync::atomic::Ordering::Relaxed);
+                        let seen_text = if seen == 0 {
+                            "Floppa Shot hasn't seen Print Screen or Win+Shift+S since it started.".to_string()
+                        } else {
+                            let t = chrono::DateTime::from_timestamp(seen as i64, 0).map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S").to_string()).unwrap_or_default();
+                            format!("Floppa Shot last saw the key at {t}.")
+                        };
+                        ui.label(RichText::new(seen_text).weak().small());
+                        ui.ctx().request_repaint_after(Duration::from_secs(1));
                         if (self.settings.print_screen || self.settings.win_shift_s) && !crate::hotkey::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
                             ui.label(RichText::new("The key catcher isn't running, so Windows keeps the keys. Restart Floppa Shot; if it stays like this, the reason is in %APPDATA%\\FloppaShot\\last-error.txt.").color(Color32::from_rgb(0xE0, 0x70, 0x70)));
                         }
@@ -1475,7 +1490,7 @@ impl App {
                         }
                         let mut win_ps = st.windows_print_screen;
                         if ui
-                            .checkbox(&mut win_ps, "3. Also let Windows' own screen capture use Print Screen (leave this off)")
+                            .checkbox(&mut win_ps, "3. Also let Windows' own screen capture use Print Screen (leave this off; Windows applies it after you sign in again)")
                             .on_hover_text("When this is on, Windows opens its built-in screen capture on Print Screen before Floppa Shot can. Floppa Shot switches it off while its own Print Screen option is on.")
                             .changed()
                         {
