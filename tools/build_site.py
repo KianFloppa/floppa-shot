@@ -149,7 +149,7 @@ def page(path, title, desc, main, crumb=None, ld=None, noindex=False, extra_head
 # ---------------------------------------------------------------- pages
 
 AUTHOR = {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}
-SHORT = "Floppa Shot: free, fast screenshot tool for Windows and Linux. Print Screen, mark it up, blur, copy the text. A Snipping Tool replacement without bloat."
+SHORT = "Floppa Shot: free, fast screenshot and screen recorder for Windows and Linux. Mark up, blur, copy text, record MP4. A Snipping Tool replacement, no bloat."
 APP_LD = {
     "@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Floppa Shot", "alternateName": "FloppaShot",
     "description": SHORT, "applicationCategory": "MultimediaApplication", "applicationSubCategory": "Screenshot tool",
@@ -168,7 +168,7 @@ def home():
     main = f"""<div class="wrap hero">
 <div class="hero-text">
 <h1>Screenshots, minus the&nbsp;bloat.</h1>
-<p class="lede">Floppa Shot is a free screenshot tool for Windows and Linux, written in Rust. Press Print Screen, pick an area, and it's copied and saved. Mark it up, blur what's private, or copy the text out of it. It replaces the Windows Snipping Tool and waits in the background using almost no memory, so it opens the moment you press the key.</p>
+<p class="lede">Floppa Shot is a free screenshot tool for Windows and Linux, written in Rust. Press Print Screen, pick an area, and it's copied and saved. Mark it up, blur what's private, copy the text out of it, or record the screen as a video. It replaces the Windows Snipping Tool and waits in the background using almost no memory, so it opens the moment you press the key.</p>
 <div class="hero-cta"><a class="btn-dl" href="/download/">Download for free</a> <a class="btn-src" href="{GITHUB}" rel="noopener">{GH_SVG}Source code</a></div>
 <div class="open"><span>Open source, MIT license</span><span>No account, no ads</span><span>Windows and Linux</span></div>
 <p class="meta">Version {VER}, updated {UPDATED}. One file, {SIZE} for Windows, no installer needed.</p>
@@ -177,10 +177,11 @@ def home():
 </div>
 <div class="wrap"><div class="facts">
 <a class="fact" href="/features/#capture"><b>Print Screen and Win+Shift+S</b><span>Both keys open Floppa Shot instead of the Snipping Tool. The screen freezes, you pick the part you want.</span></a>
-<a class="fact" href="/features/#capture"><b>Four ways to pick</b><span>Rectangle, window, full screen or freehand, with an optional 3, 5 or 10 second delay.</span></a>
+<a class="fact" href="/features/#capture"><b>Every way to pick</b><span>Rectangle, window, full screen, freehand or all screens at once, with an optional 3, 5 or 10 second delay.</span></a>
 <a class="fact" href="/features/#editor"><b>Mark it up</b><span>Pen, highlighter, boxes, arrows and crop, with undo. Edits are copied right away.</span></a>
 <a class="fact" href="/features/#blur"><b>Blur that really hides</b><span>Passwords and names are turned into solid blocks, which can't be sharpened back.</span></a>
 <a class="fact" href="/features/#text"><b>Copy the text</b><span>Reads the text in a screenshot with the reader built into Windows. Nothing is uploaded.</span></a>
+<a class="fact" href="/features/#recording"><b>Screen recording</b><span>Win+Shift+R records any area as an MP4 with sound, made by your graphics card so games keep their FPS.</span></a>
 <a class="fact" href="/replace-snipping-tool/"><b>Replaces the Snipping Tool</b><span>Takes over the keys, starts with Windows, and can remove the Snipping Tool app. One click to undo.</span></a>
 </div></div>
 <div class="wrap narrow prose">
@@ -190,13 +191,13 @@ def home():
 <li><b>Ready the moment you press the key</b><span>It waits in the tray, so the screen freezes instantly, with no Store app to start first.</span></li>
 <li><b>Quiet while you play</b><span>While it waits it does nothing at all: no animations, no timers, no background work. During a game, a screenshot opens a small native window instead of a big app.</span></li>
 <li><b>Blur that really hides</b><span>Turns passwords and names into solid blocks. The Snipping Tool has nothing like it.</span></li>
+<li><b>Recordings that don't cost FPS</b><span>Videos are made by the video encoder on your graphics card, the way game recorders do it, instead of by the CPU.</span></li>
 <li><b>Stays out of the way</b><span>No account, no ads, no Store updates, and the Snipping Tool can be removed so Windows doesn't bring it back.</span></li>
 <li><b>Also on Linux</b><span>The same app on Windows 10, Windows 11 and Linux, open source.</span></li>
 </ul>
 <h2>Floppa Shot and the Snipping Tool</h2>
 <p>The Windows 11 Snipping Tool does a lot, but it's a Store app that starts slowly and keeps growing. Floppa Shot does the everyday parts quickly and leaves the rest out.</p>
 {compare_table()}
-<p class="small">Screen recording isn't in Floppa Shot yet; it's planned for the next version.</p>
 <h2>The editor</h2>
 <img class="shot wide" src="/assets/shot-editor.png" width="1000" height="560" alt="The Floppa Shot editor with a red box, an arrow and a blurred area on a screenshot" loading="lazy">
 </div>
@@ -211,14 +212,16 @@ def home():
 
 def compare_table():
     rows = [
-        ("Print Screen and Win+Shift+S", "Yes", "Yes"),
+        ("Print Screen, Win+Shift+S and Win+Shift+R", "Yes", "Yes"),
         ("Rectangle, window, full screen, freehand", "Yes", "Yes"),
         ("Delay before the screenshot", "3, 5 or 10 seconds", "3, 5 or 10 seconds"),
         ("Pen, highlighter and crop", "Yes", "Yes"),
         ("Boxes and arrows", "Yes", "Yes"),
         ("Blur or hide private parts", "Yes", "No"),
         ("Copy the text in a screenshot", "Yes", "Yes"),
-        ("Screen recording", "Not yet (next version)", "Yes"),
+        ("Screen recording (MP4 with sound)", "Yes", "Yes"),
+        ("All screens in one screenshot", "Yes", "No"),
+        ("Zoom in the editor", "Yes", "Yes"),
         ("Runs on Linux", "Yes", "No"),
         ("Open source", "Yes (MIT)", "No"),
     ]
@@ -296,11 +299,12 @@ def features():
 <p class="lede">The parts of a screenshot tool you use every day, quick to reach and nothing in the way.</p>
 <h2 id="capture">Taking a screenshot</h2>
 <ul class="ticks">
-<li><b>Keys</b><span>Print Screen and Win+Shift+S on Windows (each can be switched off). Floppa Shot waits in the tray, so the screen freezes the instant you press the key.</span></li>
+<li><b>Keys</b><span>Print Screen and Win+Shift+S on Windows, Win+Shift+R to record (each can be switched off). Floppa Shot waits in the tray, so the screen freezes the instant you press the key.</span></li>
 <li><b>Rectangle</b><span>Drag over the part you want; the size in pixels is shown as you go.</span></li>
 <li><b>Window</b><span>Point at a window and click: just that window, cut exactly at its edges.</span></li>
 <li><b>Full screen</b><span>The whole monitor the mouse is on.</span></li>
 <li><b>Freehand</b><span>Draw any shape; everything outside it becomes transparent.</span></li>
+<li><b>All screens</b><span>With more than one monitor: every screen in one picture.</span></li>
 <li><b>Delay</b><span>Wait 3, 5 or 10 seconds first, to catch a menu or a tooltip.</span></li>
 <li><b>Copied and saved</b><span>Every screenshot goes to the clipboard and into Pictures\\Screenshots (the Snipping Tool's folder), and a small popup lets you open it in the editor. All of that can be changed.</span></li>
 </ul>
@@ -311,7 +315,16 @@ def features():
 <li><b>Crop</b><span>Cut the picture down afterwards, as often as you like.</span></li>
 <li><b>Eraser and undo</b><span>Click a mark to remove it, or undo and redo every step (Ctrl+Z, Ctrl+Y).</span></li>
 <li><b>Copied right away</b><span>Each edit goes to the clipboard as you make it, like the Snipping Tool. Save as PNG or JPEG with Ctrl+S.</span></li>
+<li><b>Zoom</b><span>Ctrl and the mouse wheel zoom in where the mouse is, up to 16 times, for exact marks on small text. The wheel or the middle mouse button moves around; Ctrl+0 fits it back.</span></li>
 <li><b>History</b><span>Your recent screenshots, one click to open them again.</span></li>
+</ul>
+<h2 id="recording">Screen recording</h2>
+<ul class="ticks">
+<li><b>Win+Shift+R</b><span>Pick a rectangle, a window or the whole screen, click Start, and after a 3 second countdown it records. Press Stop, or Win+Shift+R again.</span></li>
+<li><b>MP4 with sound</b><span>H.264 video with what your PC plays (games, videos, calls), at 30 or 60 frames per second, saved in Videos\\Screen Recordings. Plays everywhere, from phones to Discord.</span></li>
+<li><b>Light on games</b><span>The picture is read straight from the graphics card and encoded by its own video encoder, the way game recorders work, so the CPU stays free.</span></li>
+<li><b>Nothing extra in the video</b><span>The recording bar and the frame around the area never show up in the recording. The mouse pointer does.</span></li>
+<li><b>Linux</b><span>Records X11 desktops with ffmpeg, if it's installed.</span></li>
 </ul>
 <h2 id="blur">Blur that really hides</h2>
 <p>Drag the blur over a password, an email address or a name and it becomes solid blocks of colour. A soft blur can sometimes be sharpened back into readable text; blocks this size can't.</p>
@@ -322,12 +335,11 @@ def features():
 <h2>Good to know</h2>
 <ul class="ticks">
 <li><b>Settings</b><span>Saved in <code>%APPDATA%\\FloppaShot</code> on Windows and <code>~/.config/floppa-shot</code> on Linux.</span></li>
-<li><b>Several monitors</b><span>The capture covers the monitor the mouse is on.</span></li>
-<li><b>Not in yet</b><span>Screen recording (planned for the next version).</span></li>
+<li><b>Several monitors</b><span>The capture covers the monitor the mouse is on, or choose All screens.</span></li>
 </ul>
 </div>"""
     page("/features/", "Features – Floppa Shot",
-         "Print Screen and Win+Shift+S, rectangle, window, full screen and freehand, delay, pen, boxes, arrows, blur, crop and copying the text. No account.",
+         "Print Screen, rectangle, window, full screen, freehand and all screens, pen, boxes, arrows, blur, zoom, copying the text, and screen recording to MP4 with sound",
          main, crumb="Features")
 
 
@@ -343,7 +355,7 @@ def replace_page():
 <h2>3. Windows' own Print Screen shortcut</h2>
 <p>Windows 11 has its own setting that sends Print Screen to the Snipping Tool. Switching it off keeps Windows out of it, also at moments when Floppa Shot isn't running. It's the same switch as <b>Settings &gt; Accessibility &gt; Keyboard &gt; Use the Print screen key to open screen capture</b>.</p>
 <h2>4. Remove the Snipping Tool app</h2>
-<p>The Snipping Tool is a normal Store app that can be uninstalled for your user. Floppa Shot does it with one click, and shows a <b>Reinstall it</b> button afterwards that opens the official Snipping Tool page in the Microsoft Store, in case you ever want it back (for example for screen recording, until Floppa Shot has it).</p>
+<p>The Snipping Tool is a normal Store app that can be uninstalled for your user. Floppa Shot does it with one click, and shows a <b>Reinstall it</b> button afterwards that opens the official Snipping Tool page in the Microsoft Store, in case you ever want it back.</p>
 <h2>5. Keep it removed</h2>
 <p>Windows keeps a copy of the Snipping Tool for all users and quietly puts it back after updates. <b>Keep it removed</b> deletes that copy and marks the app as removed, the standard Windows way to stop it coming back (Windows asks for admin permission once). If it still turns up, Floppa Shot removes it again the next time it starts. Unticking it lets Windows bring the Snipping Tool back.</p>
 <h2>Undoing it all</h2>
@@ -380,7 +392,8 @@ def privacy():
 <p class="lede">Short version: your screenshots stay on your computer.</p>
 <h2>The app</h2>
 <p>Floppa Shot runs on your computer. Your screenshots are saved where you choose (Pictures\\Screenshots unless you change it) and copied to your clipboard; nothing is uploaded. Reading the text in a screenshot happens on your computer too (Windows' built-in text reader, or tesseract on Linux). Settings are in <code>%APPDATA%\\FloppaShot</code> on Windows and <code>~/.config/floppa-shot</code> on Linux. There is no telemetry and no crash reporting.</p>
-<p>To make Print Screen and Win+Shift+S work, the app watches for those two keys. It doesn't record, store or send any key presses; every other key goes straight on to Windows.</p>
+<p>Screen recordings are saved only where you choose (Videos\\Screen Recordings unless you change it) and are never uploaded.</p>
+<p>To make Print Screen, Win+Shift+S and Win+Shift+R work, the app watches for those keys. It doesn't record, store or send any key presses; every other key goes straight on to Windows.</p>
 <p>The only time it goes online is the update check: once a day it downloads <code>version.json</code> from this website (and, when you choose to update, the new app file). Your IP address and the app version reach Cloudflare, which hosts this site. You can switch the check off in Settings.</p>
 <h2>This website</h2>
 <p>No cookies, no analytics, no ads, no tracking scripts. The site is hosted by Cloudflare Pages; Cloudflare processes your IP address to deliver the pages and protect them against attacks (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare's privacy policy</a>). Fonts and pictures are served from this site itself.</p>

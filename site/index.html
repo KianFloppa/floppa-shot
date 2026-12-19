@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Floppa Shot: free, fast screenshot tool (Snipping Tool replacement)</title>
-<meta name="description" content="Floppa Shot: free, fast screenshot tool for Windows and Linux. Print Screen, mark it up, blur, copy the text. A Snipping Tool replacement without bloat.">
+<meta name="description" content="Floppa Shot: free, fast screenshot and screen recorder for Windows and Linux. Mark up, blur, copy text, record MP4. A Snipping Tool replacement, no bloat.">
 <link rel="canonical" href="https://floppashot.pages.dev/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Floppa Shot">
 <meta property="og:title" content="Floppa Shot: free, fast screenshot tool (Snipping Tool replacement)">
-<meta property="og:description" content="Floppa Shot: free, fast screenshot tool for Windows and Linux. Print Screen, mark it up, blur, copy the text. A Snipping Tool replacement without bloat.">
+<meta property="og:description" content="Floppa Shot: free, fast screenshot and screen recorder for Windows and Linux. Mark up, blur, copy text, record MP4. A Snipping Tool replacement, no bloat.">
 <meta property="og:url" content="https://floppashot.pages.dev/">
 <meta property="og:image" content="https://floppashot.pages.dev/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -24,7 +24,7 @@
 <link rel="stylesheet" href="/assets/kf-footer.css?v=08cb78d0fd">
 <meta name="msvalidate.01" content="9A0A752A0233CA00ADC194C65C154B3F">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "Floppa Shot", "url": "https://floppashot.pages.dev/", "author": {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Floppa Shot", "alternateName": "FloppaShot", "description": "Floppa Shot: free, fast screenshot tool for Windows and Linux. Print Screen, mark it up, blur, copy the text. A Snipping Tool replacement without bloat.", "applicationCategory": "MultimediaApplication", "applicationSubCategory": "Screenshot tool", "operatingSystem": "Windows 10, Windows 11, Linux", "softwareVersion": "1.0.6", "datePublished": "2026-12-19", "dateModified": "2026-12-19", "downloadUrl": "https://floppashot.pages.dev/download/", "fileSize": "5.8 MB", "isAccessibleForFree": true, "license": "https://opensource.org/license/mit", "sameAs": ["https://github.com/KianFloppa/floppa-shot"], "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}, "url": "https://floppashot.pages.dev/", "image": "https://floppashot.pages.dev/assets/og.png", "screenshot": "https://floppashot.pages.dev/assets/shot-editor.png"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Floppa Shot", "alternateName": "FloppaShot", "description": "Floppa Shot: free, fast screenshot and screen recorder for Windows and Linux. Mark up, blur, copy text, record MP4. A Snipping Tool replacement, no bloat.", "applicationCategory": "MultimediaApplication", "applicationSubCategory": "Screenshot tool", "operatingSystem": "Windows 10, Windows 11, Linux", "softwareVersion": "1.1.0", "datePublished": "2026-12-19", "dateModified": "2026-12-19", "downloadUrl": "https://floppashot.pages.dev/download/", "fileSize": "5.9 MB", "isAccessibleForFree": true, "license": "https://opensource.org/license/mit", "sameAs": ["https://github.com/KianFloppa/floppa-shot"], "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}, "url": "https://floppashot.pages.dev/", "image": "https://floppashot.pages.dev/assets/og.png", "screenshot": "https://floppashot.pages.dev/assets/shot-editor.png"}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -37,35 +37,36 @@
 <div class="wrap hero">
 <div class="hero-text">
 <h1>Screenshots, minus the&nbsp;bloat.</h1>
-<p class="lede">Floppa Shot is a free screenshot tool for Windows and Linux, written in Rust. Press Print Screen, pick an area, and it's copied and saved. Mark it up, blur what's private, or copy the text out of it. It replaces the Windows Snipping Tool and waits in the background using almost no memory, so it opens the moment you press the key.</p>
+<p class="lede">Floppa Shot is a free screenshot tool for Windows and Linux, written in Rust. Press Print Screen, pick an area, and it's copied and saved. Mark it up, blur what's private, copy the text out of it, or record the screen as a video. It replaces the Windows Snipping Tool and waits in the background using almost no memory, so it opens the moment you press the key.</p>
 <div class="hero-cta"><a class="btn-dl" href="/download/">Download for free</a> <a class="btn-src" href="https://github.com/KianFloppa/floppa-shot" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Source code</a></div>
 <div class="open"><span>Open source, MIT license</span><span>No account, no ads</span><span>Windows and Linux</span></div>
-<p class="meta">Version 1.0.6, updated 19 December 2026. One file, 5.8 MB for Windows, no installer needed.</p>
+<p class="meta">Version 1.1.0, updated 19 December 2026. One file, 5.9 MB for Windows, no installer needed.</p>
 </div>
 <img class="shot" src="/assets/shot-overlay.png" width="1100" height="620" alt="Floppa Shot picking an area of the screen, with the rest darkened and the size shown">
 </div>
 <div class="wrap"><div class="facts">
 <a class="fact" href="/features/#capture"><b>Print Screen and Win+Shift+S</b><span>Both keys open Floppa Shot instead of the Snipping Tool. The screen freezes, you pick the part you want.</span></a>
-<a class="fact" href="/features/#capture"><b>Four ways to pick</b><span>Rectangle, window, full screen or freehand, with an optional 3, 5 or 10 second delay.</span></a>
+<a class="fact" href="/features/#capture"><b>Every way to pick</b><span>Rectangle, window, full screen, freehand or all screens at once, with an optional 3, 5 or 10 second delay.</span></a>
 <a class="fact" href="/features/#editor"><b>Mark it up</b><span>Pen, highlighter, boxes, arrows and crop, with undo. Edits are copied right away.</span></a>
 <a class="fact" href="/features/#blur"><b>Blur that really hides</b><span>Passwords and names are turned into solid blocks, which can't be sharpened back.</span></a>
 <a class="fact" href="/features/#text"><b>Copy the text</b><span>Reads the text in a screenshot with the reader built into Windows. Nothing is uploaded.</span></a>
+<a class="fact" href="/features/#recording"><b>Screen recording</b><span>Win+Shift+R records any area as an MP4 with sound, made by your graphics card so games keep their FPS.</span></a>
 <a class="fact" href="/replace-snipping-tool/"><b>Replaces the Snipping Tool</b><span>Takes over the keys, starts with Windows, and can remove the Snipping Tool app. One click to undo.</span></a>
 </div></div>
 <div class="wrap narrow prose">
 <h2>Why switch</h2>
 <ul class="ticks">
-<li><b>About 100 times smaller</b><span>One 5.8 MB file. The Snipping Tool's app package has been measured at around 530 MB, so replacing it frees about half a gigabyte.</span></li>
+<li><b>About 100 times smaller</b><span>One 5.9 MB file. The Snipping Tool's app package has been measured at around 530 MB, so replacing it frees about half a gigabyte.</span></li>
 <li><b>Ready the moment you press the key</b><span>It waits in the tray, so the screen freezes instantly, with no Store app to start first.</span></li>
 <li><b>Quiet while you play</b><span>While it waits it does nothing at all: no animations, no timers, no background work. During a game, a screenshot opens a small native window instead of a big app.</span></li>
 <li><b>Blur that really hides</b><span>Turns passwords and names into solid blocks. The Snipping Tool has nothing like it.</span></li>
+<li><b>Recordings that don't cost FPS</b><span>Videos are made by the video encoder on your graphics card, the way game recorders do it, instead of by the CPU.</span></li>
 <li><b>Stays out of the way</b><span>No account, no ads, no Store updates, and the Snipping Tool can be removed so Windows doesn't bring it back.</span></li>
 <li><b>Also on Linux</b><span>The same app on Windows 10, Windows 11 and Linux, open source.</span></li>
 </ul>
 <h2>Floppa Shot and the Snipping Tool</h2>
 <p>The Windows 11 Snipping Tool does a lot, but it's a Store app that starts slowly and keeps growing. Floppa Shot does the everyday parts quickly and leaves the rest out.</p>
-<table class="cmp"><thead><tr><th></th><th>Floppa Shot</th><th>Windows Snipping Tool</th></tr></thead><tbody><tr><td>Print Screen and Win+Shift+S</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Rectangle, window, full screen, freehand</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Delay before the screenshot</td><td class="yes">3, 5 or 10 seconds</td><td class="no">3, 5 or 10 seconds</td></tr><tr><td>Pen, highlighter and crop</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Boxes and arrows</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Blur or hide private parts</td><td class="yes">Yes</td><td class="no">No</td></tr><tr><td>Copy the text in a screenshot</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Screen recording</td><td class="yes">Not yet (next version)</td><td class="no">Yes</td></tr><tr><td>Runs on Linux</td><td class="yes">Yes</td><td class="no">No</td></tr><tr><td>Open source</td><td class="yes">Yes (MIT)</td><td class="no">No</td></tr></tbody></table>
-<p class="small">Screen recording isn't in Floppa Shot yet; it's planned for the next version.</p>
+<table class="cmp"><thead><tr><th></th><th>Floppa Shot</th><th>Windows Snipping Tool</th></tr></thead><tbody><tr><td>Print Screen, Win+Shift+S and Win+Shift+R</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Rectangle, window, full screen, freehand</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Delay before the screenshot</td><td class="yes">3, 5 or 10 seconds</td><td class="no">3, 5 or 10 seconds</td></tr><tr><td>Pen, highlighter and crop</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Boxes and arrows</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Blur or hide private parts</td><td class="yes">Yes</td><td class="no">No</td></tr><tr><td>Copy the text in a screenshot</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Screen recording (MP4 with sound)</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>All screens in one screenshot</td><td class="yes">Yes</td><td class="no">No</td></tr><tr><td>Zoom in the editor</td><td class="yes">Yes</td><td class="no">Yes</td></tr><tr><td>Runs on Linux</td><td class="yes">Yes</td><td class="no">No</td></tr><tr><td>Open source</td><td class="yes">Yes (MIT)</td><td class="no">No</td></tr></tbody></table>
 <h2>The editor</h2>
 <img class="shot wide" src="/assets/shot-editor.png" width="1000" height="560" alt="The Floppa Shot editor with a red box, an arrow and a blurred area on a screenshot" loading="lazy">
 </div>

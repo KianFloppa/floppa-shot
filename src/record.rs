@@ -208,7 +208,8 @@ mod imp {
             writer.SetInputMediaType(vs, &vin, None).map_err(|x| format!("The video encoder didn't accept the picture: {}", e(x)))?;
 
             // sound: what the PC plays (loopback of the default output)
-            let audio = if sound { open_loopback().ok() } else { None };
+            // AAC takes 44.1 or 48 kHz; other sound setups get a video without sound rather than no video
+            let audio = if sound { open_loopback().ok().filter(|a| a.rate == 44_100 || a.rate == 48_000) } else { None };
             let mut audio_stream = None;
             if let Some(au) = &audio {
                 let aout = MFCreateMediaType().map_err(e)?;

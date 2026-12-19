@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.1.0",
+  "date": "2026-12-19",
+  "notes": "New: screen recording. Win+Shift+R (or Record screen) records an area, a window or the whole screen as an MP4 video with the PC's sound, made by your graphics card's video encoder so games keep their FPS. The recording bar never shows up in the video. New: All screens takes every monitor in one screenshot. New: zoom in the editor with Ctrl and the mouse wheel."
+ },
+ {
   "version": "1.0.6",
   "date": "2026-12-19",
   "notes": "Fixed: holding the keys a little longer, or Windows' capture screen opening as well, could take a second screenshot. Now it's one screenshot per press. The picture in the small popup is no longer stretched."

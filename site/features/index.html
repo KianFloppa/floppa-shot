@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Features – Floppa Shot</title>
-<meta name="description" content="Print Screen and Win+Shift+S, rectangle, window, full screen and freehand, delay, pen, boxes, arrows, blur, crop and copying the text. No account.">
+<meta name="description" content="Print Screen, rectangle, window, full screen, freehand and all screens, pen, boxes, arrows, blur, zoom, copying the text, and screen recording to MP4 with sound">
 <link rel="canonical" href="https://floppashot.pages.dev/features/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Floppa Shot">
 <meta property="og:title" content="Features – Floppa Shot">
-<meta property="og:description" content="Print Screen and Win+Shift+S, rectangle, window, full screen and freehand, delay, pen, boxes, arrows, blur, crop and copying the text. No account.">
+<meta property="og:description" content="Print Screen, rectangle, window, full screen, freehand and all screens, pen, boxes, arrows, blur, zoom, copying the text, and screen recording to MP4 with sound">
 <meta property="og:url" content="https://floppashot.pages.dev/features/">
 <meta property="og:image" content="https://floppashot.pages.dev/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -37,11 +37,12 @@
 <p class="lede">The parts of a screenshot tool you use every day, quick to reach and nothing in the way.</p>
 <h2 id="capture">Taking a screenshot</h2>
 <ul class="ticks">
-<li><b>Keys</b><span>Print Screen and Win+Shift+S on Windows (each can be switched off). Floppa Shot waits in the tray, so the screen freezes the instant you press the key.</span></li>
+<li><b>Keys</b><span>Print Screen and Win+Shift+S on Windows, Win+Shift+R to record (each can be switched off). Floppa Shot waits in the tray, so the screen freezes the instant you press the key.</span></li>
 <li><b>Rectangle</b><span>Drag over the part you want; the size in pixels is shown as you go.</span></li>
 <li><b>Window</b><span>Point at a window and click: just that window, cut exactly at its edges.</span></li>
 <li><b>Full screen</b><span>The whole monitor the mouse is on.</span></li>
 <li><b>Freehand</b><span>Draw any shape; everything outside it becomes transparent.</span></li>
+<li><b>All screens</b><span>With more than one monitor: every screen in one picture.</span></li>
 <li><b>Delay</b><span>Wait 3, 5 or 10 seconds first, to catch a menu or a tooltip.</span></li>
 <li><b>Copied and saved</b><span>Every screenshot goes to the clipboard and into Pictures\Screenshots (the Snipping Tool's folder), and a small popup lets you open it in the editor. All of that can be changed.</span></li>
 </ul>
@@ -52,7 +53,16 @@
 <li><b>Crop</b><span>Cut the picture down afterwards, as often as you like.</span></li>
 <li><b>Eraser and undo</b><span>Click a mark to remove it, or undo and redo every step (Ctrl+Z, Ctrl+Y).</span></li>
 <li><b>Copied right away</b><span>Each edit goes to the clipboard as you make it, like the Snipping Tool. Save as PNG or JPEG with Ctrl+S.</span></li>
+<li><b>Zoom</b><span>Ctrl and the mouse wheel zoom in where the mouse is, up to 16 times, for exact marks on small text. The wheel or the middle mouse button moves around; Ctrl+0 fits it back.</span></li>
 <li><b>History</b><span>Your recent screenshots, one click to open them again.</span></li>
+</ul>
+<h2 id="recording">Screen recording</h2>
+<ul class="ticks">
+<li><b>Win+Shift+R</b><span>Pick a rectangle, a window or the whole screen, click Start, and after a 3 second countdown it records. Press Stop, or Win+Shift+R again.</span></li>
+<li><b>MP4 with sound</b><span>H.264 video with what your PC plays (games, videos, calls), at 30 or 60 frames per second, saved in Videos\Screen Recordings. Plays everywhere, from phones to Discord.</span></li>
+<li><b>Light on games</b><span>The picture is read straight from the graphics card and encoded by its own video encoder, the way game recorders work, so the CPU stays free.</span></li>
+<li><b>Nothing extra in the video</b><span>The recording bar and the frame around the area never show up in the recording. The mouse pointer does.</span></li>
+<li><b>Linux</b><span>Records X11 desktops with ffmpeg, if it's installed.</span></li>
 </ul>
 <h2 id="blur">Blur that really hides</h2>
 <p>Drag the blur over a password, an email address or a name and it becomes solid blocks of colour. A soft blur can sometimes be sharpened back into readable text; blocks this size can't.</p>
@@ -63,8 +73,7 @@
 <h2>Good to know</h2>
 <ul class="ticks">
 <li><b>Settings</b><span>Saved in <code>%APPDATA%\FloppaShot</code> on Windows and <code>~/.config/floppa-shot</code> on Linux.</span></li>
-<li><b>Several monitors</b><span>The capture covers the monitor the mouse is on.</span></li>
-<li><b>Not in yet</b><span>Screen recording (planned for the next version).</span></li>
+<li><b>Several monitors</b><span>The capture covers the monitor the mouse is on, or choose All screens.</span></li>
 </ul>
 </div>
 </main>

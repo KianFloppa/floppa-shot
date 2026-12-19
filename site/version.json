@@ -1,13 +1,13 @@
 {
-  "version": "1.0.6",
-  "notes": "Fixed: holding the keys a little longer, or Windows' capture screen opening as well, could take a second screenshot. Now it's one screenshot per press. The picture in the small popup is no longer stretched.",
+  "version": "1.1.0",
+  "notes": "New: screen recording. Win+Shift+R (or Record screen) records an area, a window or the whole screen as an MP4 video with the PC's sound, made by your graphics card's video encoder so games keep their FPS. The recording bar never shows up in the video. New: All screens takes every monitor in one screenshot. New: zoom in the editor with Ctrl and the mouse wheel.",
   "date": "2026-12-19",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "dc409a5ea361c2058b06b4d2a21bb4910e1c00dcef63086ea822c658793f9c44"
+    "sha256": "80337fe12dd9f85843789652ddc493f0148b48ec8125e4f86c440526de72502a"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "caac1c4fd014a6c263ed680e340664147ebf4168242ee3913ddf817aa9e2ee1b"
+    "sha256": "ed0b8cd44032bbf5d536da5b649be2fd9215ced569274280ec624a802748e901"
   }
 }

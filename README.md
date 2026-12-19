@@ -10,13 +10,14 @@ Print Screen, pick an area, and it's copied and saved. Mark it up, blur private 
 ## Features
 
 **Taking a screenshot**
-- **Print Screen** and **Win+Shift+S** open Floppa Shot (Windows; each can be switched off). A low-level keyboard hook sees only
-  those two keys and lets every other key through; when Win+Shift+S is taken, an unused key (0xE8) is sent before Win comes up so
+- **Print Screen** and **Win+Shift+S** open Floppa Shot, **Win+Shift+R** records (Windows; each can be switched off). A low-level
+  keyboard hook sees only those keys and lets every other key through; when Win+Shift+S is taken, an unused key (0xE8) is sent before Win comes up so
   the Start menu doesn't open.
 - The app waits in the tray with one 1x1 invisible, click-through window, so the screen freezes the instant the key is pressed.
   The picture is taken on the hook's thread before any window opens.
 - Modes: **Rectangle** (size shown while dragging), **Window** (point and click; frames from DWM, cloaked and tool windows skipped),
-  **Full screen** (the monitor the mouse is on), **Freehand** (outside the shape becomes transparent). Delay 3 / 5 / 10 s.
+  **Full screen** (the monitor the mouse is on), **Freehand** (outside the shape becomes transparent), **All screens** (every
+  monitor in one picture, shown with two or more). Delay 3 / 5 / 10 s.
 - Copied to the clipboard and saved to `Pictures\Screenshots` (the Snipping Tool's folder) as `Screenshot YYYY-MM-DD HHMMSS.png`;
   a small popup opens it in the editor. All of that is configurable.
 
@@ -27,7 +28,18 @@ Print Screen, pick an area, and it's copied and saved. Mark it up, blur private 
   can be undone. Each edit is copied right away, like the Snipping Tool; edits to an auto-saved screenshot go back into its file.
 - **Copy text**: Windows' built-in OCR (`Windows.Media.Ocr`, the user's installed languages, nothing uploaded; small shots are
   scaled up 2x first). Linux: `tesseract` if installed.
+- **Zoom**: Ctrl + mouse wheel (kept under the pointer), `-` / `+` buttons, Ctrl+0 fit, Ctrl+1 real size, up to 16x. The wheel
+  or the middle mouse button moves around.
 - History of the recent screenshots in the save folder.
+
+**Screen recording**
+- **Win+Shift+R** (or the Record screen button / tray menu): pick a rectangle, window or full screen, Start, 3 s countdown,
+  Stop (or Win+Shift+R again). Saved as `Videos\Screen Recordings\Screen Recording YYYY-MM-DD HHMMSS.mp4`.
+- Windows: frames from **DXGI Desktop Duplication** (straight from the GPU; GDI copy as a fallback), the mouse pointer drawn in,
+  system sound from **WASAPI loopback**, encoded by **Media Foundation** to H.264 + AAC in MP4 with hardware transforms enabled
+  (the GPU's own video encoder where present). 30 or 60 fps, bitrate from the area size.
+- The control bar and the frame around the area use `WDA_EXCLUDEFROMCAPTURE`, so they never appear in the video.
+- Linux: `ffmpeg` with x11grab (+ PulseAudio sound when available).
 
 **Everything else**
 - One running copy: a second start hands its job (`--capture`, a file, or "show the window") to the running one.
@@ -36,7 +48,7 @@ Print Screen, pick an area, and it's copied and saved. Mark it up, blur private 
   Store ID 9MZ95KL8MR0L). All per user, no admin, each undoable.
 - Self-update with SHA-256 check, using the system's own `curl`.
 
-Not in yet: screen recording (planned for 1.1).
+
 
 ## Command line
 

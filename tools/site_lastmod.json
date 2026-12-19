@@ -1,7 +1,7 @@
 {
  "/": {
   "date": "2026-12-19",
-  "hash": "221b107e95cfda38cf8500e0305ab86318e749c47db9be527e87e9c317bfde79"
+  "hash": "08648585a48f1f2c0ee1a2f02d7cfc993173a213c743fd16832c59bb88352594"
  },
  "/contact/": {
   "date": "2026-12-19",
@@ -9,11 +9,11 @@
  },
  "/download/": {
   "date": "2026-12-19",
-  "hash": "41f74ff0dc2f8d7d7e4213c2f9d909383916e2a89446ab26ec86ffda21d0dcb9"
+  "hash": "2a11f7e6fd9297a2912ce7bd56b04cc12dfed13b61624c2de2bc96e894331bbd"
  },
  "/features/": {
   "date": "2026-12-19",
-  "hash": "2f0cf2fcb60c391ef9b5c097e9c46465d0489e509a791fec755af9ca7cfbc9ec"
+  "hash": "6544567dabad39071055529d94070c5289f1de9fff87d83db2eccee6c170aab7"
  },
  "/legal/": {
   "date": "2026-12-19",
@@ -21,14 +21,14 @@
  },
  "/patch-notes/": {
   "date": "2026-12-19",
-  "hash": "0d1ab47aa59256a7a5eb06a948acd3f6ffc280d9b3cf3a99572efec4682dbce5"
+  "hash": "3e58cb65d7fb0208fc5b4e12b46fe437a9f0d240a292ecdb7bfef5501c9a72a9"
  },
  "/privacy/": {
   "date": "2026-12-19",
-  "hash": "bf86c7dd43497c6b67a423d4a3f7d60339f873644882dc7f288661a3cf83de3f"
+  "hash": "b039872766911198a3622721fb29522a83322dde45ef730ccbe90c22fffb248d"
  },
  "/replace-snipping-tool/": {
   "date": "2026-12-19",
-  "hash": "48d53203650cc7ba15c0de6fd5233c650f5133cd08fbfc15f62117b1a7e3d4c1"
+  "hash": "cd87cc6ed6b085e414e6d252d3a2bca2b2c39ffc8444f79f1a55532937dc8a2e"
  }
 }
