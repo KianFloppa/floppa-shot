@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.0.5",
+  "date": "2026-12-19",
+  "notes": "Fixed: Print Screen and Win+Shift+S kept opening Windows' own screen capture on some PCs, because Windows takes those keys before any app can. Floppa Shot now closes Windows' capture screen the moment it opens and shows its own instead. Settings also shows when Floppa Shot last saw the key."
+ },
+ {
   "version": "1.0.4",
   "date": "2026-12-19",
   "notes": "Fixed: Print Screen and Win+Shift+S could still open Windows' own capture because Floppa Shot's key catcher didn't start on some PCs. It now starts properly, and Settings warns you if it ever isn't running."

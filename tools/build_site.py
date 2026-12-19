@@ -327,6 +327,7 @@ def replace_page():
 <p class="lede">Floppa Shot can take over every job of the Windows Snipping Tool's screenshot part, in small steps you can each undo. You find all of them in the app under <b>Settings &gt; Make it your screenshot tool</b>.</p>
 <h2>1. The keys</h2>
 <p>As soon as Floppa Shot runs, Print Screen and Win+Shift+S open it instead of the Snipping Tool. It sees those two keys before Windows does and lets every other key through untouched. Each key can be switched off in <b>Settings &gt; Keys</b>.</p>
+<p>Some Windows versions open their own capture screen before any app sees the key. If that happens, Floppa Shot closes it right away and opens its own capture instead (you can switch that off in the same place).</p>
 <h2>2. Install and start with Windows</h2>
 <p><b>Install</b> copies the app to <code>%LOCALAPPDATA%\\Programs\\Floppa Shot</code>, adds it to the Start menu and to <b>Installed apps</b> in Windows Settings, so it can be uninstalled like any other app. <b>Start with Windows</b> starts it quietly in the tray when you sign in, so the keys work right away. No admin rights needed.</p>
 <h2>3. Windows' own Print Screen shortcut</h2>
