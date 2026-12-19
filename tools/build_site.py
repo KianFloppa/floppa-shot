@@ -220,7 +220,6 @@ def compare_table():
         ("Blur or hide private parts", "Yes", "No"),
         ("Copy the text in a screenshot", "Yes", "Yes"),
         ("Screen recording (MP4 with sound)", "Yes", "Yes"),
-        ("All screens in one screenshot", "Yes", "No"),
         ("Zoom in the editor", "Yes", "Yes"),
         ("Runs on Linux", "Yes", "No"),
         ("Open source", "Yes (MIT)", "No"),
