@@ -36,10 +36,18 @@ jobs:
       - name: Self-test on a real desktop (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # build servers have no graphics card: put Mesa's software OpenGL next to the exe (test only)
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -O mesa.7z
+          7z e mesa.7z -omesa x64/opengl32.dll x64/libgallium_wgl.dll x64/libglapi.dll -r -y | Out-Null
+          Copy-Item mesa\*.dll target/release/
+          $env:GALLIUM_DRIVER = 'llvmpipe'
           # takes a screenshot through the same path as the Print Screen key and cuts a 200 x 120 area
           $p = Start-Process -FilePath target/release/FloppaShot.exe -ArgumentList '--selftest', "$PWD\selftest.png" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'self-test timed out' }
+          if (Test-Path selftest.err) { Get-Content selftest.err }
           if (-not (Test-Path selftest.png)) { throw 'no screenshot was saved' }
           Add-Type -AssemblyName System.Drawing
           $img = [System.Drawing.Image]::FromFile("$PWD\selftest.png")
@@ -47,7 +55,7 @@ jobs:
           if ($img.Width -ne 200 -or $img.Height -ne 120) { throw 'wrong size' }
       - name: Rename
         shell: bash
-        run: mkdir -p out && cp "${{ matrix.file }}" "out/${{ matrix.name }}"
+        run: rm -f target/release/*.dll; mkdir -p out && cp "${{ matrix.file }}" "out/${{ matrix.name }}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

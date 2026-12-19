@@ -322,3 +322,7 @@ table.cmp td.no { color: var(--muted); }
 .os { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 10px 0 26px; }
 .os .dl-card { margin: 0; }
 .os h2 { margin-bottom: 6px; }
+
+/* real screenshots of the app */
+img.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+img.shot.wide { margin: 14px 0 4px; }

@@ -1,0 +1,7 @@
+[
+ {
+  "version": "1.0.0",
+  "date": "2026-12-19",
+  "notes": "First release: Print Screen and Win+Shift+S take a screenshot (rectangle, window, full screen or freehand, with a delay if you want). It's copied and saved right away. Mark it up with pen, highlighter, boxes and arrows, blur private parts, crop, and copy the text out of it. Replaces the Snipping Tool."
+ }
+]

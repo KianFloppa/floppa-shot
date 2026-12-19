@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download – Floppa Shot</title>
+<meta name="description" content="Download Floppa Shot 1.0.0 for Windows or Linux for free, and what to click when your browser or SmartScreen warns you about the new app.">
+<link rel="canonical" href="https://floppashot.pages.dev/download/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Floppa Shot">
+<meta property="og:title" content="Download – Floppa Shot">
+<meta property="og:description" content="Download Floppa Shot 1.0.0 for Windows or Linux for free, and what to click when your browser or SmartScreen warns you about the new app.">
+<meta property="og:url" content="https://floppashot.pages.dev/download/">
+<meta property="og:image" content="https://floppashot.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Floppa Shot: a fast screenshot tool without bloat">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1a1d21">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preload" href="/fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css?v=55ece46be2">
+<link rel="stylesheet" href="/assets/kf-footer.css?v=08cb78d0fd">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Floppa Shot", "item": "https://floppashot.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Download", "item": "https://floppashot.pages.dev/download/"}]}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32"><span>FLOPPA SHOT</span></a>
+<nav aria-label="Main"><a href="/features/">Features</a><a href="/replace-snipping-tool/">Replace Snipping Tool</a><a href="/patch-notes/">Patch notes</a></nav>
+<a class="top-dl" href="/download/" aria-current="page">Download</a>
+</div></header>
+<main id="main">
+<div class="wrap narrow">
+<h1>Download Floppa Shot</h1>
+<p class="lede">Free, version 1.0.0, updated 19 December 2026. It updates itself when a new version comes out (you can switch that off).</p>
+<div class="os">
+<div class="dl-card"><h2>Windows</h2>
+<a class="btn-dl" href="/FloppaShot.exe" download>Download for Windows</a>
+<p class="meta">FloppaShot.exe, 5.8 MB. Windows 10 and 11, 64-bit. Runs as it is; <b>Install</b> in its settings adds it to the Start menu.</p></div>
+<div class="dl-card"><h2>Linux</h2>
+<a class="btn-dl" href="/floppa-shot-linux-x86_64" download>Download for Linux</a>
+<p class="meta">floppa-shot-linux-x86_64, 8.4 MB. 64-bit, glibc 2.31 or newer. X11 works directly; on Wayland it uses grim, gnome-screenshot or spectacle to read the screen.</p></div>
+</div>
+<div class="warn">
+<h2>Windows will probably warn you once</h2>
+<p>Floppa Shot is new and isn't code-signed yet, because a signing certificate costs money every year. So your browser and Windows SmartScreen may say they don't know it. It's a false alarm, and all of the code is <a href="https://github.com/KianFloppa/floppa-shot" rel="noopener">public on GitHub</a>.</p>
+<ol class="steps">
+<li>Your browser says the file isn't commonly downloaded: choose <b>Keep</b>.</li>
+<li>Windows says <b>Windows protected your PC</b>: click <b>More info</b>, then <b>Run anyway</b>.</li>
+</ol>
+</div>
+<h2 class="sub">Get started on Windows</h2>
+<ol class="steps">
+<li>Start FloppaShot.exe. From now on, Print Screen and Win+Shift+S open Floppa Shot. A small icon in the tray shows it's ready.</li>
+<li>Open <b>Settings</b> and click <b>Install</b> under <b>Make it your screenshot tool</b>, and tick <b>Start with Windows</b> so the keys work right after you sign in.</li>
+<li>Want the Snipping Tool gone? The same page removes it, and can bring it back. See <a href="/replace-snipping-tool/">Replace Snipping Tool</a>.</li>
+</ol>
+<h2 class="sub">Get started on Linux</h2>
+<ol class="steps">
+<li>Make the file runnable: <code>chmod +x floppa-shot-linux-x86_64</code>, then start it: <code>./floppa-shot-linux-x86_64</code>.</li>
+<li>In <b>Settings</b>, <b>Install</b> copies it to <code>~/.local/bin</code> and adds it to your app menu. Bind <code>floppa-shot --capture</code> to a key (for example Print) in your desktop's keyboard settings.</li>
+</ol>
+<h2 class="sub">Stuck? Pick what you see</h2>
+<details><summary>Your browser blocked the download</summary>
+<p><b>Chrome</b>: press Ctrl+J to open your downloads, open the menu next to FloppaShot.exe, choose <b>Keep</b> (it may say <b>Download suspicious file</b>) and confirm.</p>
+<p><b>Edge</b>: open the downloads (Ctrl+J), open the menu next to the file, choose <b>Keep</b>, then <b>Show more</b> and <b>Keep anyway</b>.</p>
+<p><b>Firefox</b>: open the downloads list at the top right, right-click the file and choose <b>Allow Download</b>.</p>
+<p>Only keep the file if you downloaded it from floppashot.pages.dev.</p>
+</details>
+<details><summary>Windows blocked it</summary>
+<p><b>Windows protected your PC</b> (SmartScreen): click <b>More info</b>, then <b>Run anyway</b>. It shows because the app is new and not signed yet.</p>
+<p><b>Smart App Control</b> blocked it: the app can't start while Smart App Control is on. Please don't switch Smart App Control off just for this: Windows can't switch it back on later without a reset.</p>
+</details>
+<details><summary>Your antivirus removed it</summary>
+<p>Screenshot tools read the screen and watch for the Print Screen key, which some antivirus programs find suspicious. <b>Microsoft Defender</b>: open Windows Security, go to <b>Virus &amp; threat protection</b>, then <b>Protection history</b>, open the entry for FloppaShot.exe and choose <b>Restore</b> or <b>Allow on device</b>.</p>
+</details>
+<details><summary>Print Screen still opens the Snipping Tool</summary>
+<p>Floppa Shot only takes the key while it runs: check for its icon in the tray. In its <b>Settings</b>, switch off <b>Windows' own Print Screen shortcut</b> so Windows stays out of it when Floppa Shot isn't running.</p>
+</details>
+<details id="check"><summary>Check that you got the real file</summary>
+<p>Windows: open a command window in your Downloads folder and run <code>certutil -hashfile FloppaShot.exe SHA256</code>. Linux: <code>sha256sum floppa-shot-linux-x86_64</code>. The result must be exactly this (version 1.0.0):</p>
+<p>Windows: <code class="hash">c47fadc8db24bb351d155f7bac2b1a4184ab598666adfd77430e3c7b163a8507</code></p>
+<p>Linux: <code class="hash">c1feaef0da086c039b3159044cbc9e530ffbb6dbf0d2785e417fc6f287436cf1</code></p>
+</details>
+<p class="small">Everything the app can do is on the <a href="/features/">features page</a>. Every version is in the <a href="/patch-notes/">patch notes</a>.</p>
+<p class="small">Floppa Shot is free. If it helps you, you can <a href="https://www.patreon.com/c/kianfloppa" rel="noopener">support it on Patreon</a>.</p>
+</div>
+</main>
+<footer class="foot"><div class="wrap">
+<div id="kf-footer" data-by="Made by" data-links="Legal imprint|https://mein.online-impressum.de/kianfloppa/;Privacy|/privacy/;Terms|/legal/;Source code|https://github.com/KianFloppa/floppa-shot" data-note="Only official download: floppashot.pages.dev. Not affiliated with Microsoft. Windows is a trademark of Microsoft Corporation."></div>
+</div></footer>
+<script src="/assets/kf-footer.js?v=a810d26e81" defer></script>
+</body>
+</html>

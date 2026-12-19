@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "notes": "First release: Print Screen and Win+Shift+S take a screenshot (rectangle, window, full screen or freehand, with a delay if you want). It's copied and saved right away. Mark it up with pen, highlighter, boxes and arrows, blur private parts, crop, and copy the text out of it. Replaces the Snipping Tool.",
+  "date": "2026-12-19",
+  "windows": {
+    "file": "FloppaShot.exe",
+    "sha256": "c47fadc8db24bb351d155f7bac2b1a4184ab598666adfd77430e3c7b163a8507"
+  },
+  "linux": {
+    "file": "floppa-shot-linux-x86_64",
+    "sha256": "c1feaef0da086c039b3159044cbc9e530ffbb6dbf0d2785e417fc6f287436cf1"
+  }
+}

@@ -94,9 +94,18 @@ fn main() {
         vp = vp.with_icon(i);
     }
     let options = eframe::NativeOptions { viewport: vp, ..Default::default() };
+    let selftest = args.selftest.clone();
     let res = eframe::run_native("Floppa Shot", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))));
     ipc::clear();
     if let Err(e) = res {
-        eprintln!("Floppa Shot couldn't start: {e}");
+        // a windowed app has no console: leave the reason in a file
+        let msg = format!("Floppa Shot couldn't start: {e}\n");
+        eprint!("{msg}");
+        let _ = std::fs::create_dir_all(settings::config_dir());
+        let _ = std::fs::write(settings::config_dir().join("last-error.txt"), &msg);
+        if let Some(p) = selftest {
+            let _ = std::fs::write(p.with_extension("err"), &msg);
+        }
+        std::process::exit(1);
     }
 }

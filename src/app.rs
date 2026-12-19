@@ -1177,19 +1177,6 @@ impl App {
 
         // canvas
         let area = ui.available_rect_before_wrap().shrink(16.0);
-        // the picture is only uploaded again when the blurred areas change
-        let mut key: u64 = 1469598103934665603;
-        for m in &ed.doc.marks {
-            if let Kind::Blur(a, b) = m.kind {
-                for v in [a.0, a.1, b.0, b.1] {
-                    key = (key ^ v.to_bits() as u64).wrapping_mul(1099511628211);
-                }
-            }
-        }
-        if ed.tex.as_ref().map(|t| t.0) != Some(key) {
-            let shown = ed.doc.blurred_base();
-            ed.tex = Some((key, tex_from(ctx, "edit", &shown)));
-        }
         let ppp = ctx.pixels_per_point();
         let (iw, ih) = (ed.doc.base.width() as f32, ed.doc.base.height() as f32);
         let pic = fit(area, [iw, ih], ppp);
@@ -1198,8 +1185,6 @@ impl App {
         let to_scr = |p: (f32, f32)| pos2(pic.left() + p.0 * s, pic.top() + p.1 * s);
         let resp = ui.interact(pic, ui.scope_id().with("canvas"), Sense::click_and_drag());
         let painter = ui.painter_at(area.expand(16.0));
-        painter.rect_filled(pic.expand(1.0), 0.0, Color32::from_gray(70));
-        painter.image(ed.tex.as_ref().unwrap().1.id(), pic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         let color = self.settings.pen_color;
         let width = self.settings.pen_width;
 
@@ -1237,10 +1222,8 @@ impl App {
         }
         if resp.drag_stopped() {
             if let Some(m) = ed.drawing.take() {
-                if std::env::var_os("FS_DEBUG").is_some() {
-                    eprintln!("push {:?}", m.kind);
-                }
                 ed.doc.push(m);
+                ctx.request_repaint();
             }
             if let Some((a, b)) = crop_preview.take() {
                 let (x0, y0, x1, y1) = editor::norm(a, b);
@@ -1267,6 +1250,21 @@ impl App {
             ctx.set_cursor_icon(if ed.tool == Tool::Eraser { egui::CursorIcon::Default } else { egui::CursorIcon::Crosshair });
         }
 
+        // the picture is only uploaded again when the blurred areas change
+        let mut key: u64 = 1469598103934665603;
+        for m in &ed.doc.marks {
+            if let Kind::Blur(a, b) = m.kind {
+                for v in [a.0, a.1, b.0, b.1] {
+                    key = (key ^ v.to_bits() as u64).wrapping_mul(1099511628211);
+                }
+            }
+        }
+        if ed.tex.as_ref().map(|t| t.0) != Some(key) {
+            let shown = ed.doc.blurred_base();
+            ed.tex = Some((key, tex_from(ctx, "edit", &shown)));
+        }
+        painter.rect_filled(pic.expand(1.0), 0.0, Color32::from_gray(70));
+        painter.image(ed.tex.as_ref().unwrap().1.id(), pic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         // draw marks (and the one being drawn)
         let marks: Vec<&Mark> = ed.doc.marks.iter().chain(ed.drawing.iter()).collect();
         for m in marks {

@@ -1,0 +1,12 @@
+# Floppa Shot
+
+> Floppa Shot: free, fast screenshot tool for Windows and Linux. Print Screen, mark it up, blur, copy the text. A Snipping Tool replacement without bloat.
+
+Version 1.0.0, updated 19 December 2026. Free and open source (MIT). Windows 10 and 11, and Linux.
+
+- [Download](https://floppashot.pages.dev/download/)
+- [Features](https://floppashot.pages.dev/features/)
+- [Replace the Snipping Tool](https://floppashot.pages.dev/replace-snipping-tool/)
+- [Patch notes](https://floppashot.pages.dev/patch-notes/)
+- [Privacy policy](https://floppashot.pages.dev/privacy/)
+- [Source code](https://github.com/KianFloppa/floppa-shot)
