@@ -10,6 +10,8 @@ pub enum Mode {
     Window,
     FullScreen,
     Freehand,
+    /// every connected screen in one picture
+    AllScreens,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,6 +38,12 @@ pub struct Settings {
     pub skipped_version: String,
     pub pen_color: [u8; 4],
     pub pen_width: f32,
+    /// Windows: Win+Shift+R starts a screen recording
+    pub win_shift_r: bool,
+    /// record what the PC plays
+    pub record_sound: bool,
+    pub record_fps: u32,
+    pub record_dir: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -57,6 +65,10 @@ impl Default for Settings {
             skipped_version: String::new(),
             pen_color: [0xE0, 0x45, 0x45, 255],
             pen_width: 4.0,
+            win_shift_r: true,
+            record_sound: true,
+            record_fps: 30,
+            record_dir: None,
         }
     }
 }
@@ -104,6 +116,10 @@ impl Settings {
             }
         }
     }
+    pub fn record_dir(&self) -> PathBuf {
+        self.record_dir.clone().unwrap_or_else(crate::record::default_dir)
+    }
+
     pub fn save_dir(&self) -> PathBuf {
         self.save_dir.clone().unwrap_or_else(default_save_dir)
     }

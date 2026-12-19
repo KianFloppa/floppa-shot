@@ -13,6 +13,7 @@ mod fonts;
 mod hotkey;
 mod ipc;
 mod ocr;
+mod record;
 mod settings;
 mod system;
 mod update;
@@ -33,6 +34,10 @@ pub struct Args {
     pub updated: bool,
     /// automated test: take a screenshot through the normal path, cut a fixed area, save it here, quit
     pub selftest: Option<PathBuf>,
+    /// pick an area and record it
+    pub record: bool,
+    /// automated test: record 3 seconds of the screen into this file, quit
+    pub rectest: Option<PathBuf>,
 }
 
 fn main() {
@@ -42,6 +47,8 @@ fn main() {
         match a.to_string_lossy().as_ref() {
             "--background" => args.background = true,
             "--capture" | "/clip" => args.capture = true,
+            "--record" => args.record = true,
+            "--rectest" => args.rectest = it.next().map(PathBuf::from),
             "--updated" => args.updated = true,
             "--selftest" => args.selftest = it.next().map(PathBuf::from),
             "--uninstall" => {
@@ -76,10 +83,31 @@ fn main() {
         }
     }
     update::cleanup();
+    if let Some(p) = args.rectest.clone() {
+        // records the screen for 3 seconds without any window, then checks the file
+        let area = capture::grab().map(|s| s.monitor).unwrap_or_default();
+        let area = capture::PRect { x: area.x + 10, y: area.y + 10, w: 640, h: 360 };
+        let r = record::start(area, p.clone(), 30, true);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        match r.stop() {
+            Ok(f) => {
+                let n = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+                println!("rectest: {} bytes in {}", n, f.display());
+                std::process::exit(if n > 2_000 { 0 } else { 1 });
+            }
+            Err(e) => {
+                eprintln!("rectest: {e}");
+                let _ = std::fs::write(p.with_extension("err"), e);
+                std::process::exit(1);
+            }
+        }
+    }
 
     // one copy at a time: a second start hands its job to the running one
     if args.selftest.is_none() {
-        let msg = if args.capture {
+        let msg = if args.record {
+            vec![PathBuf::from("::record")]
+        } else if args.capture {
             vec![PathBuf::from("::capture")]
         } else if let Some(p) = &args.open {
             vec![p.clone()]

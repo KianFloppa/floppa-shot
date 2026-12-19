@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub static PRINT_SCREEN: AtomicBool = AtomicBool::new(true);
 pub static WIN_SHIFT_S: AtomicBool = AtomicBool::new(true);
+/// Win+Shift+R: screen recording
+pub static WIN_SHIFT_R: AtomicBool = AtomicBool::new(true);
 /// test mode: also react to keys sent by a program (normal use ignores those)
 pub static ALLOW_INJECTED: AtomicBool = AtomicBool::new(false);
 /// when Print Screen or Win+Shift+S last reached Floppa Shot (seconds since 1970), shown in Settings
@@ -23,6 +25,8 @@ static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static SHIFT_DOWN: AtomicBool = AtomicBool::new(false);
 static TOOK_WIN_COMBO: AtomicBool = AtomicBool::new(false);
 static CALLBACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+static REC_CALLBACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+static R_HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
@@ -60,6 +64,23 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                 } else {
                     S_HELD.store(false, Ordering::Relaxed);
+                }
+                return 1;
+            }
+            0x52 /* R */ if !injected && WIN_SHIFT_R.load(Ordering::Relaxed) && WIN_DOWN.load(Ordering::Relaxed) && SHIFT_DOWN.load(Ordering::Relaxed) => {
+                if down {
+                    seen();
+                    TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
+                    if !R_HELD.swap(true, Ordering::Relaxed) {
+                        LAST_FIRE_MS.store(now_ms(), Ordering::Relaxed); // Windows' capture screen may open too
+                        std::thread::spawn(|| {
+                            if let Some(cb) = REC_CALLBACK.get() {
+                                cb();
+                            }
+                        });
+                    }
+                } else {
+                    R_HELD.store(false, Ordering::Relaxed);
                 }
                 return 1;
             }
@@ -113,6 +134,11 @@ unsafe fn tap(vk: u16) {
         inputs[i].Anonymous.ki = KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: up, time: 0, dwExtraInfo: 0 };
     }
     unsafe { SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// What Win+Shift+R does (set before `start`).
+pub fn on_record(f: impl Fn() + Send + Sync + 'static) {
+    let _ = REC_CALLBACK.set(Box::new(f));
 }
 
 /// Starts the hook on its own thread (it needs a message loop). `on_key` runs on a new thread each time.
@@ -189,7 +215,7 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
             let mut handled: Vec<u32> = Vec::new();
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(250));
-                if !REPLACE_WINDOWS_CAPTURE.load(Ordering::Relaxed) || !(PRINT_SCREEN.load(Ordering::Relaxed) || WIN_SHIFT_S.load(Ordering::Relaxed)) {
+                if !REPLACE_WINDOWS_CAPTURE.load(Ordering::Relaxed) || !(PRINT_SCREEN.load(Ordering::Relaxed) || WIN_SHIFT_S.load(Ordering::Relaxed) || WIN_SHIFT_R.load(Ordering::Relaxed)) {
                     continue;
                 }
                 unsafe {

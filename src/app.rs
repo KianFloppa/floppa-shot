@@ -36,7 +36,34 @@ enum Req {
     Home,
     Open(PathBuf),
     Quit,
+    /// Win+Shift+R, the tray or "Record": pick an area to record (or stop a running recording)
+    Record,
+    /// all screens in one picture
+    AllShot(Arc<RgbaImage>),
 }
+
+/// A screen recording: picked area, then Start, a short countdown, recording, saving.
+struct RecSession {
+    /// desktop pixels
+    area: PRect,
+    monitor: PRect,
+    thumb: RgbaImage,
+    state: RecState,
+    sound: bool,
+    frames: u32,
+    placed: bool,
+    border_placed: bool,
+}
+
+enum RecState {
+    Ready,
+    Countdown(Instant),
+    Recording(crate::record::Recorder),
+    Saving(Receiver<Result<PathBuf, String>>),
+}
+
+/// "All screens" mode, read by the key threads
+static ALL_SCREENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct Overlay {
     shot: Arc<Shot>,
@@ -47,6 +74,10 @@ struct Overlay {
     placed: bool,
     opened: Instant,
     frames: u32,
+    /// picking an area to record instead of a screenshot
+    record: bool,
+    /// the area picked (picture pixels)
+    picked: Option<PRect>,
 }
 
 struct Toast {
@@ -58,6 +89,8 @@ struct Toast {
     placed: bool,
     text: String,
     frames: u32,
+    /// a saved screen recording: clicking opens it
+    video: Option<PathBuf>,
 }
 
 struct EditorView {
@@ -70,6 +103,12 @@ struct EditorView {
     ocr: Option<Receiver<Result<String, String>>>,
     ocr_text: Option<Result<String, String>>,
     saved_rev: u64,
+    /// None = fit the window; else screen points per picture pixel
+    zoom: Option<f32>,
+    /// where the picture's middle sits, relative to the middle of the canvas
+    pan: egui::Vec2,
+    /// zoom asked for by the toolbar or keys: "fit", or a factor
+    zoom_req: Option<f32>,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -109,6 +148,12 @@ pub struct App {
     main_frames: u32,
     /// a screenshot is being taken on another thread
     waiting: bool,
+    /// the next screenshot is for picking a recording area
+    record_next: bool,
+    rec: Option<RecSession>,
+    /// take an all-screens picture once the overlay is gone
+    all_pending: bool,
+    screens: i32,
     #[cfg(windows)]
     _tray: Option<tray_icon::TrayIcon>,
 }
@@ -120,6 +165,14 @@ fn push(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context, r: Req) {
 
 /// Takes the screenshot on the calling thread (so it's taken the moment the key is pressed) and hands it over.
 fn capture_now(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context) {
+    if ALL_SCREENS.load(std::sync::atomic::Ordering::Relaxed) {
+        let r = match capture::grab_all() {
+            Ok(i) => Req::AllShot(Arc::new(i)),
+            Err(e) => Req::Failed(e),
+        };
+        push(inbox, ctx, r);
+        return;
+    }
     let r = match capture::grab() {
         Ok(s) => Req::Shot(Arc::new(s)),
         Err(e) => Req::Failed(e),
@@ -135,6 +188,7 @@ impl App {
         ctx.set_fonts(defs);
         ctx.set_theme(egui::Theme::Dark);
         let settings = Settings::load();
+        ALL_SCREENS.store(settings.mode == Mode::AllScreens, std::sync::atomic::Ordering::Relaxed);
         let inbox: Arc<Mutex<Vec<Req>>> = Arc::new(Mutex::new(Vec::new()));
 
         // second starts hand their job over
@@ -148,6 +202,7 @@ impl App {
                     let s = p.to_string_lossy().to_string();
                     match s.as_str() {
                         "::capture" => capture_now(&inbox2, &ctx2),
+                        "::record" => push(&inbox2, &ctx2, Req::Record),
                         "::background" => {}
                         "::focus" => push(&inbox2, &ctx2, Req::Home),
                         _ => push(&inbox2, &ctx2, Req::Open(p)),
@@ -160,6 +215,11 @@ impl App {
         let tray = {
             crate::hotkey::PRINT_SCREEN.store(settings.print_screen, std::sync::atomic::Ordering::Relaxed);
             crate::hotkey::WIN_SHIFT_S.store(settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
+            crate::hotkey::WIN_SHIFT_R.store(settings.win_shift_r, std::sync::atomic::Ordering::Relaxed);
+            {
+                let (inbox4, ctx4) = (inbox.clone(), ctx.clone());
+                crate::hotkey::on_record(move || push(&inbox4, &ctx4, Req::Record));
+            }
             let (inbox2, ctx2) = (inbox.clone(), ctx.clone());
             crate::hotkey::start(move || capture_now(&inbox2, &ctx2));
             crate::hotkey::REPLACE_WINDOWS_CAPTURE.store(settings.replace_windows_capture, std::sync::atomic::Ordering::Relaxed);
@@ -197,6 +257,10 @@ impl App {
             reopen_after: false,
             main_frames: 0,
             waiting: args.capture || args.selftest.is_some(),
+            record_next: false,
+            rec: None,
+            all_pending: false,
+            screens: capture::screen_count(),
             #[cfg(windows)]
             _tray: tray,
         };
@@ -227,6 +291,8 @@ impl App {
                 std::thread::sleep(Duration::from_millis(1500));
                 capture_now(&inbox2, &ctx2);
             });
+        } else if args.record {
+            push(&app.inbox, &ctx, Req::Record);
         } else if args.capture {
             let (inbox2, ctx2) = (app.inbox.clone(), ctx.clone());
             std::thread::spawn(move || capture_now(&inbox2, &ctx2));
@@ -329,7 +395,7 @@ impl App {
                 (false, Some(_)) => "Saved",
                 (false, None) => "Screenshot taken",
             };
-            self.toast = Some(Toast { thumb: None, img: Arc::new(img), path, shown: Instant::now(), monitor, placed: false, text: text.into(), frames: 0 });
+            self.toast = Some(Toast { thumb: None, img: Arc::new(img), path, shown: Instant::now(), monitor, placed: false, text: text.into(), frames: 0, video: None });
         }
     }
 
@@ -355,9 +421,51 @@ impl App {
                 Req::Capture => self.start_capture(ctx),
                 Req::Shot(s) => {
                     self.waiting = false;
+                    let record = std::mem::take(&mut self.record_next);
                     if self.overlay.is_none() {
                         self.toast = None;
-                        self.overlay = Some(Overlay { shot: s, tex: None, mode: self.settings.mode, drag: None, path: Vec::new(), placed: false, opened: Instant::now(), frames: 0 });
+                        let mut mode = self.settings.mode;
+                        if record && matches!(mode, Mode::Freehand | Mode::AllScreens) || !record && mode == Mode::AllScreens {
+                            mode = Mode::Rectangle;
+                        }
+                        self.overlay = Some(Overlay { shot: s, tex: None, mode, drag: None, path: Vec::new(), placed: false, opened: Instant::now(), frames: 0, record, picked: None });
+                    }
+                }
+                Req::AllShot(img) => {
+                    self.waiting = false;
+                    let monitor = capture::grab().map(|s| s.monitor).unwrap_or(PRect { x: 0, y: 0, w: 1920, h: 1080 });
+                    self.deliver((*img).clone(), monitor);
+                    if self.reopen_after {
+                        self.main_open = true;
+                        self.reopen_after = false;
+                    }
+                }
+                Req::Record => {
+                    if let Some(r) = &self.rec {
+                        // the key again: stop (or cancel before it started)
+                        if matches!(r.state, RecState::Recording(_)) {
+                            self.stop_recording(ctx);
+                        } else if !matches!(r.state, RecState::Saving(_)) {
+                            self.rec = None;
+                        }
+                    } else if self.overlay.is_none() && !self.waiting {
+                        let was_open = self.main_open;
+                        self.main_open = false;
+                        self.main_frames = 0;
+                        self.toast = None;
+                        self.reopen_after = was_open;
+                        self.record_next = true;
+                        self.waiting = true;
+                        let (inbox, ctx2) = (self.inbox.clone(), ctx.clone());
+                        let wait = if was_open { 250 } else { 0 };
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(wait));
+                            let r = match capture::grab() {
+                                Ok(s) => Req::Shot(Arc::new(s)),
+                                Err(e) => Req::Failed(e),
+                            };
+                            push(&inbox, &ctx2, r);
+                        });
                     }
                 }
                 Req::Failed(e) => {
@@ -384,7 +492,7 @@ fn main_id() -> ViewportId {
 }
 
 fn new_editor(img: RgbaImage, path: Option<PathBuf>) -> EditorView {
-    EditorView { doc: Doc::new(img), path, tex: None, tool: Tool::Pen, drawing: None, drag: None, ocr: None, ocr_text: None, saved_rev: 0 }
+    EditorView { doc: Doc::new(img), path, tex: None, tool: Tool::Pen, drawing: None, drag: None, ocr: None, ocr_text: None, saved_rev: 0, zoom: None, pan: egui::Vec2::ZERO, zoom_req: None }
 }
 
 #[cfg(windows)]
@@ -396,15 +504,18 @@ fn make_tray(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context) -> Option<tray_i
     let icon = tray_icon::Icon::from_rgba(small.into_raw(), 32, 32).ok()?;
     let menu = Menu::new();
     let shot = MenuItem::new("New screenshot   (Print Screen)", true, None);
+    let rec = MenuItem::new("New screen recording   (Win+Shift+R)", true, None);
     let open = MenuItem::new("Open Floppa Shot", true, None);
     let quit = MenuItem::new("Quit", true, None);
-    let _ = menu.append_items(&[&shot, &open, &PredefinedMenuItem::separator(), &quit]);
-    let (sid, oid, qid) = (shot.id().clone(), open.id().clone(), quit.id().clone());
+    let _ = menu.append_items(&[&shot, &rec, &open, &PredefinedMenuItem::separator(), &quit]);
+    let (sid, rid, oid, qid) = (shot.id().clone(), rec.id().clone(), open.id().clone(), quit.id().clone());
     {
         let (inbox, ctx) = (inbox.clone(), ctx.clone());
         MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
             if e.id == sid {
                 push(&inbox, &ctx, Req::Capture);
+            } else if e.id == rid {
+                push(&inbox, &ctx, Req::Record);
             } else if e.id == oid {
                 push(&inbox, &ctx, Req::Home);
             } else if e.id == qid {
@@ -534,12 +645,16 @@ impl eframe::App for App {
         if self.toast.is_some() {
             self.toast_viewport(&ctx);
         }
+        if self.rec.is_some() {
+            self.rec_viewports(&ctx);
+        }
         if self.main_open {
             self.main_viewport(&ctx);
         }
         // without the keys or a window there is nothing left to do (Linux, or keys switched off)
         let keys_on = cfg!(windows) && (self.settings.print_screen || self.settings.win_shift_s);
-        let busy = self.overlay.is_some() || self.toast.is_some() || self.main_open || self.capture_at.is_some() || self.waiting || self.upd_installing.is_some();
+        let keys_on = keys_on || cfg!(windows) && self.settings.win_shift_r;
+        let busy = self.rec.is_some() || self.overlay.is_some() || self.toast.is_some() || self.main_open || self.capture_at.is_some() || self.waiting || self.upd_installing.is_some();
         if !busy && !keys_on && self.selftest.is_none() {
             ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
         }
@@ -579,17 +694,42 @@ impl App {
             done = self.overlay_ui(ui, &ctx);
         });
         if let Some(r) = done {
-            let monitor = self.overlay.as_ref().unwrap().shot.monitor;
-            self.overlay = None;
-            match r {
-                Some(img) => self.deliver(img, monitor),
-                None => {
+            let ov = self.overlay.take().unwrap();
+            let monitor = ov.shot.monitor;
+            if self.all_pending {
+                self.all_pending = false;
+                self.waiting = true;
+                let (inbox, ctx2) = (self.inbox.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(200));
+                    let r = match capture::grab_all() {
+                        Ok(i) => Req::AllShot(Arc::new(i)),
+                        Err(e) => Req::Failed(e),
+                    };
+                    push(&inbox, &ctx2, r);
+                });
+                return;
+            }
+            match (r, ov.record, ov.picked) {
+                (Some(img), true, Some(p)) => {
+                    if p.w >= 16 && p.h >= 16 {
+                        let area = PRect { x: monitor.x + p.x, y: monitor.y + p.y, w: p.w, h: p.h };
+                        self.rec = Some(RecSession { area, monitor, thumb: img, state: RecState::Ready, sound: self.settings.record_sound, frames: 0, placed: false, border_placed: false });
+                    } else {
+                        self.flash("That area is too small to record.".into());
+                        self.main_open = self.reopen_after;
+                    }
+                }
+                (Some(img), false, _) => self.deliver(img, monitor),
+                _ => {
                     if self.reopen_after {
                         self.main_open = true;
                     }
                 }
             }
-            self.reopen_after = false;
+            if self.rec.is_none() {
+                self.reopen_after = false;
+            }
         }
     }
 
@@ -654,7 +794,9 @@ impl App {
                         if r.width() >= 3.0 && r.height() >= 3.0 {
                             let (x0, y0) = to_img(r.min);
                             let (x1, y1) = to_img(r.max);
-                            result = Some(capture::crop(&ov.shot.img, PRect { x: x0.round() as i32, y: y0.round() as i32, w: (x1 - x0).round() as i32, h: (y1 - y0).round() as i32 }));
+                            let pr = PRect { x: x0.round() as i32, y: y0.round() as i32, w: (x1 - x0).round() as i32, h: (y1 - y0).round() as i32 };
+                            ov.picked = Some(pr);
+                            result = Some(capture::crop(&ov.shot.img, pr));
                         }
                     }
                     ov.drag = None;
@@ -669,15 +811,18 @@ impl App {
                 let target = hit.unwrap_or(PRect { x: 0, y: 0, w: ov.shot.img.width() as i32, h: ov.shot.img.height() as i32 });
                 sel_rect = Some(to_screen(target));
                 if resp.clicked() {
+                    ov.picked = Some(target);
                     result = Some(capture::crop(&ov.shot.img, target));
                 }
             }
             Mode::FullScreen => {
                 sel_rect = Some(full);
-                if resp.clicked() || ov.opened.elapsed() < Duration::from_millis(30) && false {
+                if resp.clicked() {
+                    ov.picked = Some(PRect { x: 0, y: 0, w: ov.shot.img.width() as i32, h: ov.shot.img.height() as i32 });
                     result = Some(Some(ov.shot.img.clone()));
                 }
             }
+            Mode::AllScreens => {}
             Mode::Freehand => {
                 if resp.drag_started() {
                     ov.path.clear();
@@ -755,14 +900,26 @@ impl App {
         }
 
         // toolbar at the top
-        let bar_w = 470.0;
+        let record = ov.record;
+        let show_all = !record && self.screens > 1;
+        let bar_w = if record { 470.0 } else if show_all { 576.0 } else { 470.0 };
         let bar = Rect::from_min_size(pos2(full.center().x - bar_w / 2.0, full.top() + 14.0), vec2(bar_w, 44.0));
         let mut new_mode = None;
         let mut cancel = false;
         egui::Area::new(egui::Id::unique("ov-bar")).fixed_pos(bar.min).order(egui::Order::Foreground).show(ctx, |ui| {
             egui::Frame::new().fill(Color32::from_rgb(0x24, 0x26, 0x2B)).corner_radius(10.0).inner_margin(Margin::same(6)).stroke(Stroke::new(1.0, Color32::from_gray(60))).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (m, l) in [(Mode::Rectangle, "Rectangle"), (Mode::Window, "Window"), (Mode::FullScreen, "Full screen"), (Mode::Freehand, "Freehand")] {
+                    if record {
+                        ui.add_sized(vec2(92.0, 30.0), egui::Label::new(RichText::new("Record:").strong().color(Color32::WHITE)));
+                    }
+                    let mut modes = vec![(Mode::Rectangle, "Rectangle"), (Mode::Window, "Window"), (Mode::FullScreen, "Full screen")];
+                    if !record {
+                        modes.push((Mode::Freehand, "Freehand"));
+                    }
+                    if show_all {
+                        modes.push((Mode::AllScreens, "All screens"));
+                    }
+                    for (m, l) in modes {
                         let on = ov.mode == m;
                         let b = Button::new(RichText::new(l).color(if on { Color32::WHITE } else { Color32::from_gray(200) })).fill(if on { ACCENT } else { Color32::TRANSPARENT }).min_size(vec2(90.0, 30.0));
                         if ui.add(b).clicked() {
@@ -780,10 +937,20 @@ impl App {
             ov.mode = m;
             ov.drag = None;
             ov.path.clear();
-            self.settings.mode = m;
-            self.settings.save();
+            if !record {
+                self.settings.mode = m;
+                self.settings.save();
+                ALL_SCREENS.store(m == Mode::AllScreens, std::sync::atomic::Ordering::Relaxed);
+            }
+            if m == Mode::AllScreens {
+                // the overlay closes first, then all screens are taken without it
+                self.all_pending = true;
+                return Some(None);
+            }
             if m == Mode::FullScreen {
-                return Some(Some(self.overlay.as_ref().unwrap().shot.img.clone()));
+                let ov = self.overlay.as_mut().unwrap();
+                ov.picked = Some(PRect { x: 0, y: 0, w: ov.shot.img.width() as i32, h: ov.shot.img.height() as i32 });
+                return Some(Some(ov.shot.img.clone()));
             }
         }
         if cancel {
@@ -881,7 +1048,13 @@ impl App {
             let ir = fit(Rect::from_min_size(full.min + vec2(10.0, 10.0), vec2(110.0, h - 20.0)), tex.resolution_vec2().into(), 0.5);
             p.image(tex.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             p.text(pos2(full.left() + 134.0, full.top() + 22.0), Align2::LEFT_CENTER, &t.text, FontId::proportional(15.0), Color32::WHITE);
-            let sub = if t.path.is_none() && t.text.starts_with("Still here") { "Floppa Shot keeps running in the tray" } else { "Click to mark it up or copy the text" };
+            let sub = if t.video.is_some() {
+                "Click to watch it"
+            } else if t.path.is_none() && t.text.starts_with("Still here") {
+                "Floppa Shot keeps running in the tray"
+            } else {
+                "Click to mark it up or copy the text"
+            };
             p.text(pos2(full.left() + 134.0, full.top() + 46.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.5), Color32::from_gray(170));
             let close = Rect::from_center_size(pos2(full.right() - 16.0, full.top() + 16.0), vec2(20.0, 20.0));
             let cr = ui.interact(close, ui.scope_id().with("x"), Sense::click());
@@ -899,16 +1072,263 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(250));
         });
         let t = self.toast.as_ref().unwrap();
-        if action == 0 && t.shown.elapsed() > Duration::from_secs(6) {
+        if action == 0 && t.shown.elapsed() > Duration::from_secs(if t.video.is_some() { 10 } else { 6 }) {
             action = 2;
         }
-        if action == 1 {
+        if action == 1 && self.toast.as_ref().map(|t| t.video.is_some()).unwrap_or(false) {
+            let t = self.toast.take().unwrap();
+            system::open_uri(&t.video.unwrap().display().to_string());
+        } else if action == 1 {
             let t = self.toast.take().unwrap();
             self.editor = Some(new_editor((*t.img).clone(), t.path));
             self.page = Page::Editor;
             self.main_open = true;
         } else if action == 2 {
             self.toast = None;
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------- screen recording
+
+const REC_TITLE: &str = "Floppa Shot recording";
+const REC_FRAME_TITLE: &str = "Floppa Shot recording frame";
+
+/// Windows: keeps one of our windows out of every screenshot and recording (Windows 10 2004 and newer).
+#[cfg(windows)]
+fn exclude_from_capture(title: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let t: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let h = FindWindowW(std::ptr::null(), t.as_ptr());
+        if !h.is_null() {
+            SetWindowDisplayAffinity(h, 0x11 /* WDA_EXCLUDEFROMCAPTURE */);
+        }
+    }
+}
+
+fn fmt_time(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
+impl App {
+    fn stop_recording(&mut self, ctx: &egui::Context) {
+        let Some(r) = self.rec.as_mut() else { return };
+        if let RecState::Recording(_) = r.state {
+            let RecState::Recording(rec) = std::mem::replace(&mut r.state, RecState::Ready) else { unreachable!() };
+            let (tx, rx) = channel();
+            let ctx2 = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(rec.stop());
+                ctx2.request_repaint();
+            });
+            r.state = RecState::Saving(rx);
+        }
+    }
+
+    fn rec_viewports(&mut self, ctx: &egui::Context) {
+        let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+        // finished saving?
+        let mut done = None;
+        if let Some(r) = &self.rec {
+            if let RecState::Saving(rx) = &r.state {
+                if let Ok(res) = rx.try_recv() {
+                    done = Some(res);
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                }
+            }
+        }
+        if let Some(res) = done {
+            let r = self.rec.take().unwrap();
+            match res {
+                Ok(path) => {
+                    self.toast = Some(Toast { thumb: None, img: Arc::new(r.thumb), path: None, shown: Instant::now(), monitor: r.monitor, placed: false, text: "Recording saved".into(), frames: 0, video: Some(path) });
+                }
+                Err(e) => {
+                    self.main_open = true;
+                    self.flash(format!("The recording didn't work: {e}"));
+                }
+            }
+            if self.reopen_after {
+                self.main_open = true;
+                self.reopen_after = false;
+            }
+            return;
+        }
+        // the recording stopped on its own (an error): collect the reason
+        let failed = matches!(&self.rec.as_ref().unwrap().state, RecState::Recording(x) if x.is_finished());
+        if failed {
+            self.stop_recording(ctx);
+        }
+        // countdown over: start
+        let start_now = matches!(&self.rec.as_ref().unwrap().state, RecState::Countdown(t) if t.elapsed() >= Duration::from_secs(3));
+        if start_now {
+            let dir = self.settings.record_dir();
+            let r = self.rec.as_mut().unwrap();
+            let path = crate::record::new_path(&dir);
+            r.state = RecState::Recording(crate::record::start(r.area, path, self.settings.record_fps, r.sound));
+        }
+
+        let r = self.rec.as_ref().unwrap();
+        let (area, mon) = (r.area, r.monitor);
+        let (recording, border_placed, sound0) = (matches!(r.state, RecState::Recording(_)), r.border_placed, r.sound);
+        // a thin red frame just outside the recorded area
+        let covers_screen = area.x <= mon.x + 2 && area.y <= mon.y + 2 && area.w >= mon.w - 4 && area.h >= mon.h - 4;
+        if !covers_screen {
+            let fr = PRect { x: area.x - 3, y: area.y - 3, w: area.w + 6, h: area.h + 6 };
+            let vb = ViewportBuilder::default()
+                .with_visible(false)
+                .with_title(REC_FRAME_TITLE)
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_mouse_passthrough(true)
+                .with_always_on_top()
+                .with_taskbar(false)
+                .with_resizable(false)
+                .with_active(false)
+                .with_position([fr.x as f32 / ppp, fr.y as f32 / ppp])
+                .with_inner_size([fr.w as f32 / ppp, fr.h as f32 / ppp]);
+            let mut placed = border_placed;
+            ctx.show_viewport_immediate(ViewportId::from_hash_of("floppa-shot-rec-frame"), vb, |ui, _| {
+                let ctx = ui.ctx().clone();
+                let full = ui.max_rect();
+                let col = if recording { Color32::from_rgb(0xE5, 0x3E, 0x3E) } else { Color32::from_rgb(0xF0, 0xF0, 0xF0) };
+                ui.painter().rect_stroke(full.shrink(1.0), 0.0, Stroke::new(2.0, col), egui::StrokeKind::Inside);
+                if !placed {
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    #[cfg(windows)]
+                    {
+                        placed = place_window(REC_FRAME_TITLE, fr, true, false);
+                        exclude_from_capture(REC_FRAME_TITLE);
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        placed = true;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+            self.rec.as_mut().unwrap().border_placed = placed;
+        }
+
+        // the control bar: above the area, else below it, else inside its top edge
+        let (bw, bh) = (356.0f32, 48.0f32);
+        let (pw, ph) = ((bw * ppp) as i32, (bh * ppp) as i32);
+        let mut bx = area.x + area.w / 2 - pw / 2;
+        bx = bx.clamp(mon.x + 8, (mon.x + mon.w - pw - 8).max(mon.x + 8));
+        let by = if area.y - mon.y >= ph + 20 {
+            area.y - ph - 12
+        } else if mon.y + mon.h - (area.y + area.h) >= ph + 60 {
+            area.y + area.h + 12
+        } else {
+            area.y + 12
+        };
+        let bar = PRect { x: bx, y: by, w: pw, h: ph };
+        let vb = ViewportBuilder::default()
+            .with_visible(false)
+            .with_title(REC_TITLE)
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_resizable(false)
+            .with_position([bar.x as f32 / ppp, bar.y as f32 / ppp])
+            .with_inner_size([bw, bh]);
+        let mut act = 0; // 1 start, 2 stop, 3 cancel
+        let mut sound = sound0;
+        ctx.show_viewport_immediate(ViewportId::from_hash_of("floppa-shot-rec-bar"), vb, |ui, _| {
+            let ctx = ui.ctx().clone();
+            let r = self.rec.as_mut().unwrap();
+            r.frames += 1;
+            if r.frames >= 2 && !r.placed {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                #[cfg(windows)]
+                {
+                    r.placed = place_window(REC_TITLE, bar, true, true);
+                    exclude_from_capture(REC_TITLE);
+                }
+                #[cfg(not(windows))]
+                {
+                    r.placed = true;
+                }
+            }
+            let full = ui.max_rect();
+            ui.painter().rect_filled(full, 10.0, Color32::from_rgb(0x24, 0x26, 0x2B));
+            ui.painter().rect_stroke(full.shrink(0.5), 10.0, Stroke::new(1.0, Color32::from_gray(70)), egui::StrokeKind::Inside);
+            let inner = full.shrink2(vec2(10.0, 8.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                match &r.state {
+                    RecState::Ready => {
+                        if ui.add(Button::new(RichText::new("Start recording").color(Color32::WHITE).strong()).fill(ACCENT).min_size(vec2(130.0, 30.0))).on_hover_text("Enter").clicked() || ctx.input(|i| i.key_pressed(Key::Enter)) {
+                            act = 1;
+                        }
+                        ui.checkbox(&mut sound, "Sound").on_hover_text("Record what your PC plays");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(Button::new("Cancel").min_size(vec2(70.0, 30.0))).on_hover_text("Esc").clicked() {
+                                act = 3;
+                            }
+                        });
+                    }
+                    RecState::Countdown(t) => {
+                        let left = 3u64.saturating_sub(t.elapsed().as_secs());
+                        ui.label(RichText::new(format!("Starting in {left}")).size(16.0).strong().color(Color32::WHITE));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(Button::new("Cancel").min_size(vec2(70.0, 30.0))).on_hover_text("Esc").clicked() {
+                                act = 3;
+                            }
+                        });
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                    RecState::Recording(rec) => {
+                        let (dot, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                        // the dot blinks gently
+                        let on = rec.started.elapsed().as_millis() % 1200 < 800;
+                        ui.painter().circle_filled(dot.center(), 6.0, if on { Color32::from_rgb(0xE5, 0x3E, 0x3E) } else { Color32::from_rgb(0x7A, 0x2A, 0x2A) });
+                        ui.label(RichText::new(fmt_time(rec.started.elapsed())).size(16.0).monospace().color(Color32::WHITE));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(Button::new(RichText::new("Stop").color(Color32::WHITE).strong()).fill(Color32::from_rgb(0xC9, 0x35, 0x35)).min_size(vec2(80.0, 30.0))).on_hover_text("Win+Shift+R again also stops").clicked() {
+                                act = 2;
+                            }
+                        });
+                        ctx.request_repaint_after(Duration::from_millis(200));
+                    }
+                    RecState::Saving(_) => {
+                        ui.spinner();
+                        ui.label(RichText::new("Saving the video...").color(Color32::WHITE));
+                    }
+                }
+            });
+            if ctx.input(|i| i.key_pressed(Key::Escape)) && matches!(r.state, RecState::Ready | RecState::Countdown(_)) {
+                act = 3;
+            }
+            if !r.placed {
+                ctx.request_repaint();
+            }
+        });
+        let r = self.rec.as_mut().unwrap();
+        r.sound = sound;
+        if sound != self.settings.record_sound {
+            self.settings.record_sound = sound;
+            self.settings.save();
+        }
+        match act {
+            1 => r.state = RecState::Countdown(Instant::now()),
+            2 => self.stop_recording(ctx),
+            3 => {
+                self.rec = None;
+                if self.reopen_after {
+                    self.main_open = true;
+                    self.reopen_after = false;
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -947,7 +1367,7 @@ impl App {
                 if self.toast.is_none() {
                     let img = Arc::new(image::load_from_memory(crate::ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default());
                     let monitor = capture::grab().map(|s| s.monitor).unwrap_or(PRect { x: 0, y: 0, w: 1920, h: 1080 });
-                    self.toast = Some(Toast { thumb: None, img, path: None, shown: Instant::now(), monitor, placed: false, text: "Still here: press Print Screen".into(), frames: 0 });
+                    self.toast = Some(Toast { thumb: None, img, path: None, shown: Instant::now(), monitor, placed: false, text: "Still here: press Print Screen".into(), frames: 0, video: None });
                 }
             }
         }
@@ -977,12 +1397,22 @@ impl App {
                     self.finish_editor();
                     self.start_capture(ctx);
                 }
+                if ui.add(Button::new("Record screen").min_size(vec2(110.0, 30.0))).on_hover_text(if cfg!(windows) { "Win+Shift+R" } else { "Pick an area and record it as a video" }).clicked() {
+                    self.finish_editor();
+                    push(&self.inbox, ctx, Req::Record);
+                }
                 egui::ComboBox::from_id_salt("mode")
                     .selected_text(mode_name(self.settings.mode))
                     .width(110.0)
                     .show_ui(ui, |ui| {
-                        for m in [Mode::Rectangle, Mode::Window, Mode::FullScreen, Mode::Freehand] {
-                            ui.selectable_value(&mut self.settings.mode, m, mode_name(m));
+                        let mut modes = vec![Mode::Rectangle, Mode::Window, Mode::FullScreen, Mode::Freehand];
+                        if self.screens > 1 {
+                            modes.push(Mode::AllScreens);
+                        }
+                        for m in modes {
+                            if ui.selectable_value(&mut self.settings.mode, m, mode_name(m)).changed() {
+                                ALL_SCREENS.store(m == Mode::AllScreens, std::sync::atomic::Ordering::Relaxed);
+                            }
                         }
                     });
                 egui::ComboBox::from_id_salt("delay")
@@ -1063,7 +1493,7 @@ impl App {
     fn home_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         if self.history.is_empty() {
             ui.centered_and_justified(|ui| {
-                ui.label(RichText::new(if cfg!(windows) { "Press Print Screen or Win+Shift+S, or click New screenshot." } else { "Click New screenshot, or bind floppa-shot --capture to a key." }).size(16.0).weak());
+                ui.label(RichText::new(if cfg!(windows) { "Press Print Screen or Win+Shift+S, or click New screenshot. Win+Shift+R records the screen." } else { "Click New screenshot, or bind floppa-shot --capture to a key." }).size(16.0).weak());
             });
             return;
         }
@@ -1182,6 +1612,20 @@ impl App {
                 if ui.button("Save as").on_hover_text("Ctrl+S").clicked() {
                     save_as = true;
                 }
+                ui.separator();
+                if ui.add(Button::new("-").min_size(vec2(26.0, 0.0))).on_hover_text("Zoom out (Ctrl+minus)").clicked() {
+                    ed.zoom_req = Some(1.0 / 1.25);
+                }
+                let label = match ed.zoom {
+                    None => "Fit".to_string(),
+                    Some(z) => format!("{:.0}%", z * ctx.pixels_per_point() * 100.0),
+                };
+                if ui.add(Button::new(label).min_size(vec2(52.0, 0.0))).on_hover_text("Click: fit to the window (Ctrl+0). Ctrl+1: real size. Ctrl + mouse wheel zooms; the wheel or the middle mouse button moves around.").clicked() {
+                    ed.zoom_req = Some(0.0);
+                }
+                if ui.add(Button::new("+").min_size(vec2(26.0, 0.0))).on_hover_text("Zoom in (Ctrl+plus)").clicked() {
+                    ed.zoom_req = Some(1.25);
+                }
             });
         });
         // keys
@@ -1191,6 +1635,18 @@ impl App {
             }
             if i.modifiers.command && i.key_pressed(Key::Y) {
                 ed.doc.redo();
+            }
+            if i.modifiers.command && (i.key_pressed(Key::Num0)) {
+                ed.zoom_req = Some(0.0);
+            }
+            if i.modifiers.command && i.key_pressed(Key::Num1) {
+                ed.zoom_req = Some(-1.0); // real size
+            }
+            if i.modifiers.command && (i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
+                ed.zoom_req = Some(1.25);
+            }
+            if i.modifiers.command && i.key_pressed(Key::Minus) {
+                ed.zoom_req = Some(1.0 / 1.25);
             }
             if !i.modifiers.command {
                 for (k, t) in [(Key::P, Tool::Pen), (Key::H, Tool::Highlighter), (Key::B, Tool::Rect), (Key::A, Tool::Arrow), (Key::E, Tool::Eraser), (Key::C, Tool::Crop)] {
@@ -1257,18 +1713,67 @@ impl App {
         let area = ui.available_rect_before_wrap().shrink(16.0);
         let ppp = ctx.pixels_per_point();
         let (iw, ih) = (ed.doc.base.width() as f32, ed.doc.base.height() as f32);
-        let pic = fit(area, [iw, ih], ppp);
-        let s = pic.width() / iw;
+        let fit_s = fit(area, [iw, ih], ppp).width() / iw;
+        // zoom: toolbar/keys, Ctrl+wheel (kept under the mouse), wheel and middle button move
+        let hover = ctx.pointer_hover_pos().filter(|p| area.contains(*p));
+        let old_s = ed.zoom.unwrap_or(fit_s);
+        let mut new_s = old_s;
+        let mut anchor = area.center();
+        match ed.zoom_req.take() {
+            Some(z) if z == 0.0 => {
+                ed.zoom = None;
+                ed.pan = egui::Vec2::ZERO;
+                new_s = fit_s;
+            }
+            Some(z) if z < 0.0 => new_s = 1.0 / ppp,
+            Some(z) => new_s = old_s * z,
+            None => {}
+        }
+        if let Some(h) = hover {
+            let zd = ctx.input(|i| i.zoom_delta());
+            if zd != 1.0 {
+                new_s = old_s * zd;
+                anchor = h;
+            }
+        }
+        let max_s = 16.0 / ppp;
+        let min_s = fit_s.min(0.05);
+        if new_s != old_s {
+            new_s = new_s.clamp(min_s, max_s);
+            // close to "fit" snaps back to fit
+            if (new_s - fit_s).abs() / fit_s < 0.02 {
+                ed.zoom = None;
+                ed.pan = egui::Vec2::ZERO;
+            } else {
+                let c = area.center() + ed.pan;
+                let ip = (anchor - c) / old_s; // picture point under the anchor (from the middle)
+                ed.zoom = Some(new_s);
+                ed.pan = (anchor - ip * new_s) - area.center();
+            }
+        }
+        let s = ed.zoom.unwrap_or(fit_s);
+        if ed.zoom.is_some() && hover.is_some() {
+            let (scroll, mid) = ctx.input(|i| (i.smooth_scroll_delta, if i.pointer.middle_down() { i.pointer.delta() } else { egui::Vec2::ZERO }));
+            if !ctx.input(|i| i.modifiers.command) {
+                ed.pan += scroll;
+            }
+            ed.pan += mid;
+        }
+        // keep the picture on screen: centred when smaller than the canvas, edges covered when bigger
+        let (pw, ph) = (iw * s, ih * s);
+        let lim = |p: f32, size: f32, room: f32| if size <= room { 0.0 } else { p.clamp(-(size - room) / 2.0, (size - room) / 2.0) };
+        ed.pan = vec2(lim(ed.pan.x, pw, area.width()), lim(ed.pan.y, ph, area.height()));
+        let pic = Rect::from_center_size(area.center() + ed.pan, vec2(pw, ph));
         let to_img = |p: Pos2| ((p.x - pic.left()) / s, (p.y - pic.top()) / s);
         let to_scr = |p: (f32, f32)| pos2(pic.left() + p.0 * s, pic.top() + p.1 * s);
-        let resp = ui.interact(pic, ui.scope_id().with("canvas"), Sense::click_and_drag());
+        let resp = ui.interact(pic.intersect(area.expand(16.0)), ui.scope_id().with("canvas"), Sense::click_and_drag());
         let painter = ui.painter_at(area.expand(16.0));
         let color = self.settings.pen_color;
         let width = self.settings.pen_width;
 
         // input
         let p_img = resp.interact_pointer_pos().map(to_img);
-        if resp.drag_started() {
+        if resp.drag_started_by(egui::PointerButton::Primary) {
             // start exactly where the button went down, not where the drag was noticed
             if let Some(p) = ctx.input(|i| i.pointer.press_origin()).map(to_img).or(p_img) {
                 ed.drag = Some(p);
@@ -1449,6 +1954,32 @@ impl App {
                     });
                     ui.checkbox(&mut self.settings.open_editor, "Open the editor right away (otherwise a small popup shows it)");
 
+                    section(ui, "Screen recording");
+                    ui.checkbox(&mut self.settings.record_sound, "Record what the PC plays (game and video sound)");
+                    ui.horizontal(|ui| {
+                        ui.label("Smoothness:");
+                        for f in [30u32, 60] {
+                            ui.selectable_value(&mut self.settings.record_fps, f, format!("{f} frames per second"));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Folder: {}", self.settings.record_dir().display())).weak());
+                        if ui.button("Change").clicked() {
+                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                self.settings.record_dir = Some(d);
+                            }
+                        }
+                        if ui.button("Open").clicked() {
+                            let d = self.settings.record_dir();
+                            let _ = std::fs::create_dir_all(&d);
+                            system::open_uri(&d.display().to_string());
+                        }
+                    });
+                    #[cfg(windows)]
+                    ui.label(RichText::new("Videos are MP4 (H.264), made by your graphics card's own video encoder, so recording barely uses the CPU. The recording bar and frame never show up in the video.").weak().small());
+                    #[cfg(not(windows))]
+                    ui.label(RichText::new("Recording on Linux uses ffmpeg (X11). Install the ffmpeg package if it isn't there.").weak().small());
+
                     #[cfg(windows)]
                     {
                         section(ui, "Keys");
@@ -1461,6 +1992,9 @@ impl App {
                         }
                         if ui.checkbox(&mut self.settings.win_shift_s, "Win+Shift+S takes a screenshot with Floppa Shot").changed() {
                             crate::hotkey::WIN_SHIFT_S.store(self.settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        if ui.checkbox(&mut self.settings.win_shift_r, "Win+Shift+R starts a screen recording (press it again to stop)").changed() {
+                            crate::hotkey::WIN_SHIFT_R.store(self.settings.win_shift_r, std::sync::atomic::Ordering::Relaxed);
                         }
                         if ui
                             .checkbox(&mut self.settings.replace_windows_capture, "If Windows opens its own screen capture anyway, close it and use Floppa Shot")
@@ -1638,6 +2172,7 @@ fn mode_name(m: Mode) -> &'static str {
         Mode::Window => "Window",
         Mode::FullScreen => "Full screen",
         Mode::Freehand => "Freehand",
+        Mode::AllScreens => "All screens",
     }
 }
 

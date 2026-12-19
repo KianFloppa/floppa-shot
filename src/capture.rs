@@ -58,35 +58,7 @@ pub fn grab() -> Result<Shot, String> {
         let m = mi.rcMonitor;
         let monitor = PRect { x: m.left, y: m.top, w: m.right - m.left, h: m.bottom - m.top };
 
-        let screen = GetDC(std::ptr::null_mut());
-        let mem = CreateCompatibleDC(screen);
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = monitor.w;
-        bi.bmiHeader.biHeight = -monitor.h; // top-down
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB as u32;
-        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
-        if dib.is_null() || bits.is_null() {
-            DeleteDC(mem);
-            ReleaseDC(std::ptr::null_mut(), screen);
-            return Err("Couldn't make room for the screenshot.".into());
-        }
-        let old = SelectObject(mem, dib as _);
-        BitBlt(mem, 0, 0, monitor.w, monitor.h, screen, monitor.x, monitor.y, SRCCOPY | CAPTUREBLT);
-        let n = (monitor.w * monitor.h * 4) as usize;
-        let src = std::slice::from_raw_parts(bits as *const u8, n);
-        let mut px = Vec::with_capacity(n);
-        for c in src.chunks_exact(4) {
-            px.extend_from_slice(&[c[2], c[1], c[0], 255]);
-        }
-        SelectObject(mem, old);
-        DeleteObject(dib as _);
-        DeleteDC(mem);
-        ReleaseDC(std::ptr::null_mut(), screen);
-        let img = RgbaImage::from_raw(monitor.w as u32, monitor.h as u32, px).ok_or("Bad screenshot size")?;
+        let img = copy_screen(monitor)?;
 
         // visible windows, top-most first
         struct Ctx {
@@ -135,6 +107,89 @@ pub fn grab() -> Result<Shot, String> {
         EnumWindows(Some(each), &mut ctx as *mut Ctx as LPARAM);
         Ok(Shot { img, monitor, windows: ctx.list })
     }
+}
+
+
+/// Copies a part of the desktop (physical pixels) with GDI.
+#[cfg(windows)]
+fn copy_screen(monitor: PRect) -> Result<RgbaImage, String> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let mem = CreateCompatibleDC(screen);
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = monitor.w;
+        bi.bmiHeader.biHeight = -monitor.h; // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB as u32;
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if dib.is_null() || bits.is_null() {
+            DeleteDC(mem);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return Err::<RgbaImage, String>("Couldn't make room for the screenshot.".into());
+        }
+        let old = SelectObject(mem, dib as _);
+        BitBlt(mem, 0, 0, monitor.w, monitor.h, screen, monitor.x, monitor.y, SRCCOPY | CAPTUREBLT);
+        let n = (monitor.w * monitor.h * 4) as usize;
+        let src = std::slice::from_raw_parts(bits as *const u8, n);
+        let mut px = Vec::with_capacity(n);
+        for c in src.chunks_exact(4) {
+            px.extend_from_slice(&[c[2], c[1], c[0], 255]);
+        }
+        SelectObject(mem, old);
+        DeleteObject(dib as _);
+        DeleteDC(mem);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        let img = RgbaImage::from_raw(monitor.w as u32, monitor.h as u32, px).ok_or("Bad screenshot size")?;
+        Ok(img)
+    }
+}
+
+/// All screens at once, as one picture.
+#[cfg(windows)]
+pub fn grab_all() -> Result<RgbaImage, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let r = unsafe { PRect { x: GetSystemMetrics(SM_XVIRTUALSCREEN), y: GetSystemMetrics(SM_YVIRTUALSCREEN), w: GetSystemMetrics(SM_CXVIRTUALSCREEN), h: GetSystemMetrics(SM_CYVIRTUALSCREEN) } };
+    copy_screen(r)
+}
+
+/// How many screens are connected.
+#[cfg(windows)]
+pub fn screen_count() -> i32 {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows_sys::Win32::UI::WindowsAndMessaging::SM_CMONITORS) }
+}
+
+#[cfg(not(windows))]
+pub fn grab_all() -> Result<RgbaImage, String> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_none() {
+        return grab_wayland().map(|s| s.img);
+    }
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+    let (conn, n) = x11rb::connect(None).map_err(|e| format!("No X11 display: {e}"))?;
+    let root = conn.setup().roots[n].root;
+    let geo = conn.get_geometry(root).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+    let img = conn.get_image(ImageFormat::Z_PIXMAP, root, 0, 0, geo.width, geo.height, !0).map_err(|e| e.to_string())?.reply().map_err(|e| format!("Screen copy failed: {e}"))?;
+    let mut out = Vec::with_capacity(geo.width as usize * geo.height as usize * 4);
+    for c in img.data.chunks_exact(4) {
+        out.extend_from_slice(&[c[2], c[1], c[0], 255]);
+    }
+    RgbaImage::from_raw(geo.width as u32, geo.height as u32, out).ok_or_else(|| "Bad screenshot size".to_string())
+}
+
+#[cfg(not(windows))]
+pub fn screen_count() -> i32 {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::randr::ConnectionExt as _;
+    if std::env::var_os("DISPLAY").is_none() {
+        return 1;
+    }
+    let Ok((conn, n)) = x11rb::connect(None) else { return 1 };
+    let root = conn.setup().roots[n].root;
+    conn.randr_get_monitors(root, true).ok().and_then(|c| c.reply().ok()).map(|r| r.monitors.len() as i32).unwrap_or(1).max(1)
 }
 
 #[cfg(not(windows))]

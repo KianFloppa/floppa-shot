@@ -75,6 +75,23 @@ jobs:
           Start-Sleep 1
           if (-not $fake.HasExited) { $fake.Kill(); throw 'the capture screen was not closed' }
           if ((Get-Content watchtest.txt -ErrorAction SilentlyContinue) -ne 'ok') { throw 'Floppa Shot did not take over' }
+      - name: Screen recording test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # records 3 seconds of the screen with the pointer drawn in, through Windows' own video encoder
+          $p = Start-Process -FilePath target/release/FloppaShot.exe -ArgumentList '--rectest', "$PWD\rectest.mp4" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'recording test timed out' }
+          if (Test-Path rectest.err) { "error: $(Get-Content rectest.err)" }
+          if (-not (Test-Path rectest.mp4)) { throw 'no video was saved' }
+          "rectest.mp4: $((Get-Item rectest.mp4).Length) bytes, exit $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw 'recording test failed' }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: rectest
+          path: rectest.mp4
+          if-no-files-found: ignore
       - name: Rename
         shell: bash
         run: rm -f target/release/*.dll; mkdir -p out && cp "${{ matrix.file }}" "out/${{ matrix.name }}"
