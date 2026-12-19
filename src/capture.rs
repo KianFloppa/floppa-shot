@@ -1,0 +1,247 @@
+//! Taking the picture: the whole monitor the mouse is on, frozen at the moment of the key press,
+//! plus where the visible windows are (for "Window" mode).
+//! Windows: GDI screen copy (fast, no extra libraries). Linux: X11 directly; on Wayland the
+//! desktop's own screenshot tool is asked for a full-screen picture.
+
+use image::RgbaImage;
+
+/// A rectangle in physical screen pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct PRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl PRect {
+    pub fn intersect(&self, o: &PRect) -> Option<PRect> {
+        let x0 = self.x.max(o.x);
+        let y0 = self.y.max(o.y);
+        let x1 = (self.x + self.w).min(o.x + o.w);
+        let y1 = (self.y + self.h).min(o.y + o.h);
+        if x1 > x0 && y1 > y0 {
+            Some(PRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
+        } else {
+            None
+        }
+    }
+}
+
+pub struct Shot {
+    pub img: RgbaImage,
+    /// the monitor's area on the desktop (physical pixels)
+    pub monitor: PRect,
+    /// windows on that monitor, top-most first, relative to the monitor
+    pub windows: Vec<(PRect, String)>,
+}
+
+/// Cuts a part out of a picture (coordinates in the picture's pixels).
+pub fn crop(img: &RgbaImage, r: PRect) -> Option<RgbaImage> {
+    let r = r.intersect(&PRect { x: 0, y: 0, w: img.width() as i32, h: img.height() as i32 })?;
+    Some(image::imageops::crop_imm(img, r.x as u32, r.y as u32, r.w as u32, r.h as u32).to_image())
+}
+
+#[cfg(windows)]
+pub fn grab() -> Result<Shot, String> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(mon, &mut mi);
+        let m = mi.rcMonitor;
+        let monitor = PRect { x: m.left, y: m.top, w: m.right - m.left, h: m.bottom - m.top };
+
+        let screen = GetDC(std::ptr::null_mut());
+        let mem = CreateCompatibleDC(screen);
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = monitor.w;
+        bi.bmiHeader.biHeight = -monitor.h; // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB as u32;
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if dib.is_null() || bits.is_null() {
+            DeleteDC(mem);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return Err("Couldn't make room for the screenshot.".into());
+        }
+        let old = SelectObject(mem, dib as _);
+        BitBlt(mem, 0, 0, monitor.w, monitor.h, screen, monitor.x, monitor.y, SRCCOPY | CAPTUREBLT);
+        let n = (monitor.w * monitor.h * 4) as usize;
+        let src = std::slice::from_raw_parts(bits as *const u8, n);
+        let mut px = Vec::with_capacity(n);
+        for c in src.chunks_exact(4) {
+            px.extend_from_slice(&[c[2], c[1], c[0], 255]);
+        }
+        SelectObject(mem, old);
+        DeleteObject(dib as _);
+        DeleteDC(mem);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        let img = RgbaImage::from_raw(monitor.w as u32, monitor.h as u32, px).ok_or("Bad screenshot size")?;
+
+        // visible windows, top-most first
+        struct Ctx {
+            list: Vec<(PRect, String)>,
+            mon: PRect,
+            own: u32,
+        }
+        unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> i32 {
+            let c = unsafe { &mut *(lp as *mut Ctx) };
+            unsafe {
+                if IsWindowVisible(h) == 0 || IsIconic(h) != 0 {
+                    return 1;
+                }
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(h, &mut pid);
+                if pid == c.own {
+                    return 1;
+                }
+                let mut cloaked = 0u32;
+                DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as _, 4);
+                if cloaked != 0 {
+                    return 1;
+                }
+                let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+                if ex & WS_EX_TOOLWINDOW != 0 && ex & WS_EX_APPWINDOW == 0 {
+                    return 1;
+                }
+                let mut r: RECT = std::mem::zeroed();
+                if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut r as *mut _ as _, std::mem::size_of::<RECT>() as u32) != 0 {
+                    GetWindowRect(h, &mut r);
+                }
+                let pr = PRect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top };
+                if pr.w < 40 || pr.h < 30 {
+                    return 1;
+                }
+                let mut buf = [0u16; 256];
+                let n = GetWindowTextW(h, buf.as_mut_ptr(), 256);
+                let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                if let Some(v) = pr.intersect(&c.mon) {
+                    c.list.push((PRect { x: v.x - c.mon.x, y: v.y - c.mon.y, w: v.w, h: v.h }, title));
+                }
+            }
+            1
+        }
+        let mut ctx = Ctx { list: Vec::new(), mon: monitor, own: std::process::id() };
+        EnumWindows(Some(each), &mut ctx as *mut Ctx as LPARAM);
+        Ok(Shot { img, monitor, windows: ctx.list })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn grab() -> Result<Shot, String> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_none() {
+        return grab_wayland();
+    }
+    grab_x11()
+}
+
+#[cfg(not(windows))]
+fn grab_x11() -> Result<Shot, String> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::randr::ConnectionExt as _;
+    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+    let (conn, n) = x11rb::connect(None).map_err(|e| format!("No X11 display: {e}"))?;
+    let root = conn.setup().roots[n].root;
+    let ptr = conn.query_pointer(root).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+    let (px, py) = (ptr.root_x as i32, ptr.root_y as i32);
+    let geo = conn.get_geometry(root).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+    let mut monitor = PRect { x: 0, y: 0, w: geo.width as i32, h: geo.height as i32 };
+    if let Ok(c) = conn.randr_get_monitors(root, true) {
+        if let Ok(r) = c.reply() {
+            for m in r.monitors {
+                let mr = PRect { x: m.x as i32, y: m.y as i32, w: m.width as i32, h: m.height as i32 };
+                if px >= mr.x && px < mr.x + mr.w && py >= mr.y && py < mr.y + mr.h {
+                    monitor = mr;
+                }
+            }
+        }
+    }
+    let img = conn
+        .get_image(ImageFormat::Z_PIXMAP, root, monitor.x as i16, monitor.y as i16, monitor.w as u16, monitor.h as u16, !0)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| format!("Screen copy failed: {e}"))?;
+    let mut out = Vec::with_capacity((monitor.w * monitor.h * 4) as usize);
+    for c in img.data.chunks_exact(4) {
+        out.extend_from_slice(&[c[2], c[1], c[0], 255]);
+    }
+    let img = RgbaImage::from_raw(monitor.w as u32, monitor.h as u32, out).ok_or("Bad screenshot size")?;
+    Ok(Shot { img, monitor, windows: x11_windows(&conn, root, monitor) })
+}
+
+/// Top-level windows with their frames (from the window manager's client list), top-most first.
+#[cfg(not(windows))]
+fn x11_windows(conn: &impl x11rb::connection::Connection, root: u32, mon: PRect) -> Vec<(PRect, String)> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let atom = |n: &str| conn.intern_atom(false, n.as_bytes()).ok().and_then(|c| c.reply().ok()).map(|r| r.atom).unwrap_or(0);
+    let list = atom("_NET_CLIENT_LIST_STACKING");
+    let name = atom("_NET_WM_NAME");
+    let utf8 = atom("UTF8_STRING");
+    let ids: Vec<u32> = conn
+        .get_property(false, root, list, AtomEnum::WINDOW, 0, 4096)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|r| r.value32().map(|v| v.collect()))
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for w in ids.into_iter().rev() {
+        let Some(g) = conn.get_geometry(w).ok().and_then(|c| c.reply().ok()) else { continue };
+        let Some(t) = conn.translate_coordinates(w, root, 0, 0).ok().and_then(|c| c.reply().ok()) else { continue };
+        let r = PRect { x: t.dst_x as i32, y: t.dst_y as i32, w: g.width as i32, h: g.height as i32 };
+        let title = conn
+            .get_property(false, w, name, utf8, 0, 256)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| String::from_utf8_lossy(&r.value).to_string())
+            .unwrap_or_default();
+        if let Some(v) = r.intersect(&mon) {
+            out.push((PRect { x: v.x - mon.x, y: v.y - mon.y, w: v.w, h: v.h }, title));
+        }
+    }
+    out
+}
+
+/// Wayland doesn't let apps read the screen; the desktop's own tool takes the full picture.
+#[cfg(not(windows))]
+fn grab_wayland() -> Result<Shot, String> {
+    let tmp = std::env::temp_dir().join(format!("floppa-shot-{}.png", std::process::id()));
+    let t = tmp.to_string_lossy().to_string();
+    let tries: [(&str, Vec<&str>); 4] = [
+        ("grim", vec![t.as_str()]),
+        ("gnome-screenshot", vec!["-f", t.as_str()]),
+        ("spectacle", vec!["-b", "-n", "-f", "-o", t.as_str()]),
+        ("xfce4-screenshooter", vec!["-f", "-s", t.as_str()]),
+    ];
+    for (cmd, args) in tries {
+        if std::process::Command::new(cmd).args(&args).status().map(|s| s.success()).unwrap_or(false) && tmp.is_file() {
+            let img = image::open(&tmp).map_err(|e| e.to_string())?.to_rgba8();
+            let _ = std::fs::remove_file(&tmp);
+            let monitor = PRect { x: 0, y: 0, w: img.width() as i32, h: img.height() as i32 };
+            return Ok(Shot { img, monitor, windows: Vec::new() });
+        }
+    }
+    Err("On Wayland, Floppa Shot needs grim, gnome-screenshot or spectacle to read the screen.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn intersect_and_crop() {
+        let a = PRect { x: 0, y: 0, w: 100, h: 50 };
+        assert_eq!(a.intersect(&PRect { x: 90, y: 40, w: 30, h: 30 }), Some(PRect { x: 90, y: 40, w: 10, h: 10 }));
+        assert_eq!(a.intersect(&PRect { x: 200, y: 0, w: 5, h: 5 }), None);
+        let img = RgbaImage::new(100, 50);
+        assert_eq!(crop(&img, PRect { x: 80, y: 40, w: 50, h: 50 }).unwrap().dimensions(), (20, 10));
+    }
+}

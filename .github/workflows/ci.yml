@@ -1,0 +1,72 @@
+# Tests and builds Floppa Shot on Windows and Linux for every push.
+# A tag like v1.0.1 also publishes a GitHub release with both files.
+# (The website download and the in-app updater use the files in site/, built by release.sh.)
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            file: target/release/FloppaShot.exe
+            name: FloppaShot.exe
+          - os: ubuntu-22.04
+            file: target/release/FloppaShot
+            name: floppa-shot-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test
+      - name: Build
+        run: cargo build --release
+      - name: Self-test on a real desktop (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # takes a screenshot through the same path as the Print Screen key and cuts a 200 x 120 area
+          $p = Start-Process -FilePath target/release/FloppaShot.exe -ArgumentList '--selftest', "$PWD\selftest.png" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'self-test timed out' }
+          if (-not (Test-Path selftest.png)) { throw 'no screenshot was saved' }
+          Add-Type -AssemblyName System.Drawing
+          $img = [System.Drawing.Image]::FromFile("$PWD\selftest.png")
+          "selftest.png: $($img.Width) x $($img.Height)"
+          if ($img.Width -ne 200 -or $img.Height -ne 120) { throw 'wrong size' }
+      - name: Rename
+        shell: bash
+        run: mkdir -p out && cp "${{ matrix.file }}" "out/${{ matrix.name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/${{ matrix.name }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body: |
+            Download on the website: https://floppashot.pages.dev/download/
+            Patch notes: https://floppashot.pages.dev/patch-notes/

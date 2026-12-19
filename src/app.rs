@@ -1,0 +1,1497 @@
+//! The windows: capture overlay (frozen screen, pick an area), the "copied" popup, and the main window
+//! (home with history, editor, settings).
+
+use crate::capture::{self, PRect, Shot};
+use crate::editor::{self, Doc, Kind, Mark, Tool};
+use crate::settings::{Mode, Settings};
+use crate::{system, update};
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Button, Color32, CornerRadius, FontId, Key, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui,
+    ViewportBuilder, ViewportCommand, ViewportId,
+};
+use image::RgbaImage;
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const ACCENT: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x4C);
+const OVERLAY_TITLE: &str = "Floppa Shot capture";
+const COLORS: [[u8; 4]; 7] = [
+    [0xE0, 0x45, 0x45, 255],
+    [0xF5, 0xA5, 0x24, 255],
+    [0xF2, 0xD7, 0x3A, 255],
+    [0x3C, 0xB3, 0x71, 255],
+    [0x3B, 0x82, 0xF6, 255],
+    [0x11, 0x11, 0x14, 255],
+    [0xFF, 0xFF, 0xFF, 255],
+];
+
+/// Things other threads (keys, tray, second start) ask for.
+#[derive(Clone)]
+enum Req {
+    Capture,
+    Shot(Arc<Shot>),
+    Failed(String),
+    Home,
+    Open(PathBuf),
+    Quit,
+}
+
+struct Overlay {
+    shot: Arc<Shot>,
+    tex: Option<egui::TextureHandle>,
+    mode: Mode,
+    drag: Option<(Pos2, Pos2)>,
+    path: Vec<Pos2>,
+    placed: bool,
+    opened: Instant,
+}
+
+struct Toast {
+    thumb: Option<egui::TextureHandle>,
+    img: Arc<RgbaImage>,
+    path: Option<PathBuf>,
+    shown: Instant,
+    monitor: PRect,
+    placed: bool,
+    text: String,
+}
+
+struct EditorView {
+    doc: Doc,
+    path: Option<PathBuf>,
+    tex: Option<(u64, egui::TextureHandle)>,
+    tool: Tool,
+    drawing: Option<Mark>,
+    drag: Option<(f32, f32)>,
+    ocr: Option<Receiver<Result<String, String>>>,
+    ocr_text: Option<Result<String, String>>,
+    saved_rev: u64,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Page {
+    Home,
+    Editor,
+    Settings,
+}
+
+pub struct App {
+    settings: Settings,
+    inbox: Arc<Mutex<Vec<Req>>>,
+    overlay: Option<Overlay>,
+    toast: Option<Toast>,
+    main_open: bool,
+    page: Page,
+    editor: Option<EditorView>,
+    /// a delayed capture: when to take it
+    capture_at: Option<Instant>,
+    clipboard: Option<arboard::Clipboard>,
+    message: Option<(String, Instant)>,
+    history: Vec<PathBuf>,
+    history_tex: Vec<(PathBuf, egui::TextureHandle)>,
+    status: system::Status,
+    background: bool,
+    selftest: Option<PathBuf>,
+    selftest_started: Instant,
+    upd: Option<update::Info>,
+    upd_rx: Option<Receiver<Result<update::Info, String>>>,
+    upd_installing: Option<Receiver<Result<PathBuf, String>>>,
+    snipping_tool: Option<bool>,
+    told_background: bool,
+    reopen_after: bool,
+    /// a screenshot is being taken on another thread
+    waiting: bool,
+    #[cfg(windows)]
+    _tray: Option<tray_icon::TrayIcon>,
+}
+
+fn push(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context, r: Req) {
+    inbox.lock().unwrap().push(r);
+    ctx.request_repaint();
+}
+
+/// Takes the screenshot on the calling thread (so it's taken the moment the key is pressed) and hands it over.
+fn capture_now(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context) {
+    let r = match capture::grab() {
+        Ok(s) => Req::Shot(Arc::new(s)),
+        Err(e) => Req::Failed(e),
+    };
+    push(inbox, ctx, r);
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, args: crate::Args) -> App {
+        let ctx = cc.egui_ctx.clone();
+        let mut defs = crate::fonts::definitions("");
+        crate::fonts::add_fallbacks(&ctx, &mut defs);
+        ctx.set_fonts(defs);
+        ctx.set_theme(egui::Theme::Dark);
+        let settings = Settings::load();
+        let inbox: Arc<Mutex<Vec<Req>>> = Arc::new(Mutex::new(Vec::new()));
+
+        // second starts hand their job over
+        {
+            let (inbox2, ctx2) = (inbox.clone(), ctx.clone());
+            let raw: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+            let raw2 = raw.clone();
+            crate::ipc::listen(raw, move || {
+                let items: Vec<PathBuf> = raw2.lock().unwrap().drain(..).collect();
+                for p in items {
+                    let s = p.to_string_lossy().to_string();
+                    match s.as_str() {
+                        "::capture" => capture_now(&inbox2, &ctx2),
+                        "::background" => {}
+                        "::focus" => push(&inbox2, &ctx2, Req::Home),
+                        _ => push(&inbox2, &ctx2, Req::Open(p)),
+                    }
+                }
+            });
+        }
+
+        #[cfg(windows)]
+        let tray = {
+            crate::hotkey::PRINT_SCREEN.store(settings.print_screen, std::sync::atomic::Ordering::Relaxed);
+            crate::hotkey::WIN_SHIFT_S.store(settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
+            let (inbox2, ctx2) = (inbox.clone(), ctx.clone());
+            crate::hotkey::start(move || capture_now(&inbox2, &ctx2));
+            make_tray(&inbox, &ctx)
+        };
+
+        let mut app = App {
+            settings,
+            inbox,
+            overlay: None,
+            toast: None,
+            main_open: false,
+            page: Page::Home,
+            editor: None,
+            capture_at: None,
+            clipboard: arboard::Clipboard::new().ok(),
+            message: None,
+            history: Vec::new(),
+            history_tex: Vec::new(),
+            status: system::status(),
+            background: args.background,
+            selftest: args.selftest.clone(),
+            selftest_started: Instant::now(),
+            upd: None,
+            upd_rx: None,
+            upd_installing: None,
+            snipping_tool: None,
+            told_background: false,
+            reopen_after: false,
+            waiting: args.capture || args.selftest.is_some(),
+            #[cfg(windows)]
+            _tray: tray,
+        };
+        app.load_history();
+        if args.selftest.is_some() {
+            // the test goes through the same path as the keys, from another thread
+            let (inbox2, ctx2) = (app.inbox.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                capture_now(&inbox2, &ctx2);
+            });
+        } else if args.capture {
+            let (inbox2, ctx2) = (app.inbox.clone(), ctx.clone());
+            std::thread::spawn(move || capture_now(&inbox2, &ctx2));
+        } else if let Some(p) = args.open {
+            app.open_file(&p);
+        } else if !args.background {
+            app.main_open = true;
+        }
+        if args.updated {
+            app.flash(format!("Updated to Floppa Shot {}.", crate::VERSION));
+        }
+        if app.settings.check_updates && args.selftest.is_none() {
+            let now = chrono::Utc::now().timestamp();
+            if now - app.settings.last_update_check > 20 * 3600 {
+                app.settings.last_update_check = now;
+                app.settings.save();
+                let (tx, rx) = channel();
+                let ctx2 = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(update::check());
+                    ctx2.request_repaint();
+                });
+                app.upd_rx = Some(rx);
+            }
+        }
+        app
+    }
+
+    fn flash(&mut self, m: String) {
+        self.message = Some((m, Instant::now()));
+    }
+
+    fn load_history(&mut self) {
+        let dir = self.settings.save_dir();
+        let mut v: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.path().extension().map(|x| x.eq_ignore_ascii_case("png") || x.eq_ignore_ascii_case("jpg")).unwrap_or(false))
+                    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        self.history = v.into_iter().take(24).map(|x| x.1).collect();
+        self.history_tex.clear();
+    }
+
+    fn open_file(&mut self, p: &PathBuf) {
+        match image::open(p) {
+            Ok(i) => {
+                self.editor = Some(new_editor(i.to_rgba8(), Some(p.clone())));
+                self.page = Page::Editor;
+                self.main_open = true;
+            }
+            Err(e) => self.flash(format!("Couldn't open {}: {e}", p.display())),
+        }
+    }
+
+    fn copy_image(&mut self, img: &RgbaImage) -> bool {
+        let data = arboard::ImageData { width: img.width() as usize, height: img.height() as usize, bytes: std::borrow::Cow::Borrowed(img.as_raw()) };
+        match self.clipboard.as_mut() {
+            Some(c) => c.set_image(data).is_ok(),
+            None => false,
+        }
+    }
+
+    /// A screenshot was cut: copy it, save it, then show the popup or the editor.
+    fn deliver(&mut self, img: RgbaImage, monitor: PRect) {
+        if let Some(p) = self.selftest.clone() {
+            let _ = img.save(&p);
+            println!("selftest: saved {}x{} to {}", img.width(), img.height(), p.display());
+            std::process::exit(0);
+        }
+        let copied = self.settings.copy_to_clipboard && self.copy_image(&img);
+        let mut path = None;
+        if self.settings.auto_save {
+            let dir = self.settings.save_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let name = chrono::Local::now().format("Screenshot %Y-%m-%d %H%M%S").to_string();
+            let mut p = dir.join(format!("{name}.png"));
+            let mut n = 2;
+            while p.exists() {
+                p = dir.join(format!("{name} ({n}).png"));
+                n += 1;
+            }
+            match img.save(&p) {
+                Ok(()) => path = Some(p),
+                Err(e) => self.flash(format!("Couldn't save the screenshot: {e}")),
+            }
+            self.load_history();
+        }
+        if self.settings.open_editor || self.main_open {
+            self.editor = Some(new_editor(img, path));
+            self.page = Page::Editor;
+            self.main_open = true;
+        } else {
+            let text = match (copied, &path) {
+                (true, Some(_)) => "Copied and saved",
+                (true, None) => "Copied to the clipboard",
+                (false, Some(_)) => "Saved",
+                (false, None) => "Screenshot taken",
+            };
+            self.toast = Some(Toast { thumb: None, img: Arc::new(img), path, shown: Instant::now(), monitor, placed: false, text: text.into() });
+        }
+    }
+
+    fn start_capture(&mut self, ctx: &egui::Context) {
+        // our own windows shouldn't end up in the picture: close them, then take it a moment later
+        let was_open = self.main_open;
+        self.main_open = false;
+        self.toast = None;
+        self.reopen_after = was_open;
+        let wait = if was_open { 250 } else { 0 } + self.settings.delay as u64 * 1000;
+        self.capture_at = Some(Instant::now() + Duration::from_millis(wait));
+        ctx.request_repaint_after(Duration::from_millis(wait));
+    }
+}
+
+// small extra state that doesn't need its own struct
+impl App {
+    fn take_requests(&mut self, ctx: &egui::Context) {
+        let reqs: Vec<Req> = self.inbox.lock().unwrap().drain(..).collect();
+        for r in reqs {
+            match r {
+                Req::Capture => self.start_capture(ctx),
+                Req::Shot(s) => {
+                    self.waiting = false;
+                    if self.overlay.is_none() {
+                        self.toast = None;
+                        self.overlay = Some(Overlay { shot: s, tex: None, mode: self.settings.mode, drag: None, path: Vec::new(), placed: false, opened: Instant::now() });
+                    }
+                }
+                Req::Failed(e) => {
+                    self.waiting = false;
+                    self.main_open = true;
+                    self.flash(format!("The screenshot didn't work: {e}"));
+                }
+                Req::Home => {
+                    self.main_open = true;
+                    if self.page == Page::Settings {
+                        self.page = Page::Home;
+                    }
+                    ctx.send_viewport_cmd_to(main_id(), ViewportCommand::Focus);
+                }
+                Req::Open(p) => self.open_file(&p),
+                Req::Quit => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
+            }
+        }
+    }
+}
+
+fn main_id() -> ViewportId {
+    ViewportId::from_hash_of("floppa-shot-main")
+}
+
+fn new_editor(img: RgbaImage, path: Option<PathBuf>) -> EditorView {
+    EditorView { doc: Doc::new(img), path, tex: None, tool: Tool::Pen, drawing: None, drag: None, ocr: None, ocr_text: None, saved_rev: 0 }
+}
+
+#[cfg(windows)]
+fn make_tray(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context) -> Option<tray_icon::TrayIcon> {
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let img = image::load_from_memory(crate::ICON_PNG).ok()?.to_rgba8();
+    let small = image::imageops::resize(&img, 32, 32, image::imageops::FilterType::Lanczos3);
+    let icon = tray_icon::Icon::from_rgba(small.into_raw(), 32, 32).ok()?;
+    let menu = Menu::new();
+    let shot = MenuItem::new("New screenshot   (Print Screen)", true, None);
+    let open = MenuItem::new("Open Floppa Shot", true, None);
+    let quit = MenuItem::new("Quit", true, None);
+    let _ = menu.append_items(&[&shot, &open, &PredefinedMenuItem::separator(), &quit]);
+    let (sid, oid, qid) = (shot.id().clone(), open.id().clone(), quit.id().clone());
+    {
+        let (inbox, ctx) = (inbox.clone(), ctx.clone());
+        MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
+            if e.id == sid {
+                push(&inbox, &ctx, Req::Capture);
+            } else if e.id == oid {
+                push(&inbox, &ctx, Req::Home);
+            } else if e.id == qid {
+                push(&inbox, &ctx, Req::Quit);
+            }
+        })));
+    }
+    {
+        let (inbox, ctx) = (inbox.clone(), ctx.clone());
+        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                push(&inbox, &ctx, Req::Home);
+            }
+        }));
+    }
+    TrayIconBuilder::new().with_icon(icon).with_tooltip("Floppa Shot: Print Screen to take a screenshot").with_menu(Box::new(menu)).build().ok()
+}
+
+/// Windows: put a window exactly over a monitor (physical pixels) and in front, with keyboard focus.
+#[cfg(windows)]
+fn place_window(title: &str, r: PRect, topmost: bool, focus: bool) -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let t: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let h = FindWindowW(std::ptr::null(), t.as_ptr());
+        if h.is_null() {
+            return false;
+        }
+        let after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        SetWindowPos(h, after, r.x, r.y, r.w, r.h, SWP_SHOWWINDOW | if focus { 0 } else { SWP_NOACTIVATE });
+        if focus {
+            // Windows only lets the app that has the foreground hand it on: borrow it for a moment
+            let fg = GetForegroundWindow();
+            let fg_thread = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+            let me = GetCurrentThreadId();
+            if fg_thread != 0 && fg_thread != me {
+                windows_sys::Win32::System::Threading::AttachThreadInput(me, fg_thread, 1);
+                SetForegroundWindow(h);
+                windows_sys::Win32::System::Threading::AttachThreadInput(me, fg_thread, 0);
+            } else {
+                SetForegroundWindow(h);
+            }
+        }
+        true
+    }
+}
+
+fn tex_from(ctx: &egui::Context, name: &str, img: &RgbaImage) -> egui::TextureHandle {
+    let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+    ctx.load_texture(name, ci, egui::TextureOptions::LINEAR)
+}
+
+/// Where a picture of size `img` fits inside `area`, keeping its shape (never larger than 1:1 in pixels).
+fn fit(area: Rect, img: [f32; 2], ppp: f32) -> Rect {
+    let s = (area.width() / img[0]).min(area.height() / img[1]).min(1.0 / ppp);
+    Rect::from_center_size(area.center(), vec2(img[0] * s, img[1] * s))
+}
+
+fn color32(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+impl eframe::App for App {
+    fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0] // the root window stays invisible
+    }
+
+    fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = root.ctx().clone();
+        self.take_requests(&ctx);
+
+        if let Some(t) = self.capture_at {
+            let now = Instant::now();
+            if now >= t {
+                self.capture_at = None;
+                self.waiting = true;
+                let (inbox, ctx2) = (self.inbox.clone(), ctx.clone());
+                std::thread::spawn(move || capture_now(&inbox, &ctx2));
+            } else {
+                ctx.request_repaint_after(t - now);
+            }
+        }
+
+        // updates
+        if let Some(rx) = &self.upd_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.upd_rx = None;
+                if let Ok(info) = r {
+                    if update::newer(&info.version, crate::VERSION) && info.version != self.settings.skipped_version {
+                        self.upd = Some(info);
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.upd_installing {
+            if let Ok(r) = rx.try_recv() {
+                self.upd_installing = None;
+                match r {
+                    Ok(exe) => {
+                        let _ = std::process::Command::new(exe).arg("--updated").spawn();
+                        crate::ipc::clear();
+                        std::process::exit(0);
+                    }
+                    Err(e) => self.flash(e),
+                }
+            }
+        }
+
+        if self.overlay.is_some() {
+            self.overlay_viewport(&ctx);
+        }
+        if self.toast.is_some() {
+            self.toast_viewport(&ctx);
+        }
+        if self.main_open {
+            self.main_viewport(&ctx);
+        }
+        // without the keys or a window there is nothing left to do (Linux, or keys switched off)
+        let keys_on = cfg!(windows) && (self.settings.print_screen || self.settings.win_shift_s);
+        let busy = self.overlay.is_some() || self.toast.is_some() || self.main_open || self.capture_at.is_some() || self.waiting || self.upd_installing.is_some();
+        if !busy && !keys_on && self.selftest.is_none() {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+        }
+        if self.selftest.is_some() && self.selftest_started.elapsed() > Duration::from_secs(40) {
+            eprintln!("selftest: timed out");
+            std::process::exit(2);
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.settings.save();
+        crate::ipc::clear();
+    }
+}
+
+// ---------------------------------------------------------------- capture overlay
+
+impl App {
+    fn overlay_viewport(&mut self, ctx: &egui::Context) {
+        let ov = self.overlay.as_ref().unwrap();
+        let m = ov.shot.monitor;
+        let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let vb = ViewportBuilder::default()
+            .with_title(OVERLAY_TITLE)
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_resizable(false)
+            .with_position([m.x as f32 / ppp, m.y as f32 / ppp])
+            .with_inner_size([m.w as f32 / ppp, m.h as f32 / ppp]);
+        let mut done: Option<Option<RgbaImage>> = None;
+        let id = ViewportId::from_hash_of("floppa-shot-overlay");
+        ctx.show_viewport_immediate(id, vb, |ui, _class| {
+            let ctx = ui.ctx().clone();
+            done = self.overlay_ui(ui, &ctx);
+        });
+        if let Some(r) = done {
+            let monitor = self.overlay.as_ref().unwrap().shot.monitor;
+            self.overlay = None;
+            match r {
+                Some(img) => self.deliver(img, monitor),
+                None => {
+                    if self.reopen_after {
+                        self.main_open = true;
+                    }
+                }
+            }
+            self.reopen_after = false;
+        }
+    }
+
+    /// Returns Some(Some(picture)) when an area was picked, Some(None) when cancelled.
+    fn overlay_ui(&mut self, root: &mut Ui, ctx: &egui::Context) -> Option<Option<RgbaImage>> {
+        let ov = self.overlay.as_mut().unwrap();
+        #[cfg(windows)]
+        if !ov.placed {
+            ov.placed = place_window(OVERLAY_TITLE, ov.shot.monitor, true, true);
+            ctx.request_repaint();
+        }
+        #[cfg(not(windows))]
+        if !ov.placed {
+            ov.placed = true;
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        if ov.tex.is_none() {
+            ov.tex = Some(tex_from(ctx, "frozen", &ov.shot.img));
+        }
+        let full = root.max_rect();
+        let img_w = ov.shot.img.width() as f32;
+        let sx = img_w / full.width().max(1.0);
+        let to_img = |p: Pos2| ((p.x - full.left()) * sx, (p.y - full.top()) * sx);
+        let to_screen = |r: PRect| Rect::from_min_size(pos2(full.left() + r.x as f32 / sx, full.top() + r.y as f32 / sx), vec2(r.w as f32 / sx, r.h as f32 / sx));
+        let painter = root.painter().clone();
+        let tex_id = ov.tex.as_ref().unwrap().id();
+        // the frozen screen, darkened; the picked part is drawn again at full brightness further down
+        painter.image(tex_id, full, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_gray(125));
+
+        let resp = root.interact(full, root.scope_id().with("pick"), Sense::click_and_drag());
+        let pointer = ctx.pointer_hover_pos();
+        let mut result: Option<Option<RgbaImage>> = None;
+        if ctx.input(|i| i.key_pressed(Key::Escape)) || resp.secondary_clicked() {
+            return Some(None);
+        }
+        // a selftest picks a fixed area as soon as the overlay is up
+        if self.selftest.is_some() && ov.opened.elapsed() > Duration::from_millis(800) {
+            return Some(capture::crop(&ov.shot.img, PRect { x: 10, y: 10, w: 200, h: 120 }));
+        }
+
+        let dim = Color32::from_black_alpha(110);
+        let mut sel_rect: Option<Rect> = None;
+        match ov.mode {
+            Mode::Rectangle => {
+                if resp.drag_started() {
+                    if let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
+                        ov.drag = Some((p, p));
+                    }
+                }
+                if let (Some(d), Some(p)) = (&mut ov.drag, resp.interact_pointer_pos()) {
+                    d.1 = p;
+                }
+                sel_rect = ov.drag.map(|(a, b)| Rect::from_two_pos(a, b));
+                if resp.drag_stopped() {
+                    if let Some(r) = sel_rect {
+                        if r.width() >= 3.0 && r.height() >= 3.0 {
+                            let (x0, y0) = to_img(r.min);
+                            let (x1, y1) = to_img(r.max);
+                            result = Some(capture::crop(&ov.shot.img, PRect { x: x0.round() as i32, y: y0.round() as i32, w: (x1 - x0).round() as i32, h: (y1 - y0).round() as i32 }));
+                        }
+                    }
+                    ov.drag = None;
+                }
+            }
+            Mode::Window => {
+                let hit = pointer.and_then(|p| {
+                    let (ix, iy) = to_img(p);
+                    ov.shot.windows.iter().find(|(r, _)| (ix as i32) >= r.x && (ix as i32) < r.x + r.w && (iy as i32) >= r.y && (iy as i32) < r.y + r.h).map(|w| w.0)
+                });
+                // nothing under the pointer: the whole screen
+                let target = hit.unwrap_or(PRect { x: 0, y: 0, w: ov.shot.img.width() as i32, h: ov.shot.img.height() as i32 });
+                sel_rect = Some(to_screen(target));
+                if resp.clicked() {
+                    result = Some(capture::crop(&ov.shot.img, target));
+                }
+            }
+            Mode::FullScreen => {
+                sel_rect = Some(full);
+                if resp.clicked() || ov.opened.elapsed() < Duration::from_millis(30) && false {
+                    result = Some(Some(ov.shot.img.clone()));
+                }
+            }
+            Mode::Freehand => {
+                if resp.drag_started() {
+                    ov.path.clear();
+                }
+                if resp.dragged() {
+                    if let Some(p) = resp.interact_pointer_pos() {
+                        if ov.path.last().map(|l| l.distance(p) > 2.0).unwrap_or(true) {
+                            ov.path.push(p);
+                        }
+                    }
+                }
+                if resp.drag_stopped() && ov.path.len() > 4 {
+                    let pts: Vec<(f32, f32)> = ov.path.iter().map(|p| to_img(*p)).collect();
+                    result = Some(freehand_cut(&ov.shot.img, &pts));
+                    ov.path.clear();
+                }
+                if ov.path.len() > 1 {
+                    let mut b = Rect::NOTHING;
+                    for p in &ov.path {
+                        b.extend_with(*p);
+                    }
+                    sel_rect = Some(b);
+                }
+            }
+        }
+
+        // the chosen part at full brightness
+        let uv = |r: Rect| Rect::from_min_max(pos2((r.left() - full.left()) / full.width(), (r.top() - full.top()) / full.height()), pos2((r.right() - full.left()) / full.width(), (r.bottom() - full.top()) / full.height()));
+        let _ = dim;
+        match sel_rect {
+            Some(r) if ov.mode != Mode::Freehand => {
+                let r = r.intersect(full);
+                if r.width() > 0.0 && r.height() > 0.0 {
+                    painter.image(tex_id, r, uv(r), Color32::WHITE);
+                }
+                painter.rect_stroke(r, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Outside);
+                let (w, h) = ((r.width() * sx).round(), (r.height() * sx).round());
+                let label = format!("{w:.0} x {h:.0}");
+                let lp = pos2(r.left(), if r.top() > full.top() + 30.0 { r.top() - 26.0 } else { r.bottom() + 6.0 });
+                let g = painter.layout_no_wrap(label, FontId::proportional(13.0), Color32::WHITE);
+                painter.rect_filled(Rect::from_min_size(lp, g.size() + vec2(12.0, 6.0)), 4.0, Color32::from_rgb(20, 20, 22));
+                painter.galley(lp + vec2(6.0, 3.0), g, Color32::WHITE);
+            }
+            _ => {
+                if ov.path.len() > 2 {
+                    // inside of the freehand shape, bright
+                    let mesh_pts = ov.path.clone();
+                    let mut mesh = egui::Mesh::with_texture(tex_id);
+                    let c = mesh_pts.iter().fold(Pos2::ZERO, |a, p| a + p.to_vec2()) / mesh_pts.len() as f32;
+                    let vtx = |m: &mut egui::Mesh, p: Pos2| {
+                        m.vertices.push(egui::epaint::Vertex { pos: p, uv: pos2((p.x - full.left()) / full.width(), (p.y - full.top()) / full.height()), color: Color32::WHITE });
+                    };
+                    vtx(&mut mesh, c);
+                    for p in &mesh_pts {
+                        vtx(&mut mesh, *p);
+                    }
+                    let n = mesh_pts.len() as u32;
+                    for i in 0..n {
+                        mesh.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % n]);
+                    }
+                    painter.add(egui::Shape::mesh(mesh));
+                }
+                if ov.path.len() > 1 {
+                    painter.add(egui::Shape::line(ov.path.clone(), Stroke::new(2.0, Color32::WHITE)));
+                }
+            }
+        }
+        // crosshair lines while picking a rectangle
+        if ov.mode == Mode::Rectangle && ov.drag.is_none() {
+            if let Some(p) = pointer {
+                let s = Stroke::new(1.0, Color32::from_white_alpha(120));
+                painter.hline(full.x_range(), p.y, s);
+                painter.vline(p.x, full.y_range(), s);
+            }
+        }
+
+        // toolbar at the top
+        let bar_w = 470.0;
+        let bar = Rect::from_min_size(pos2(full.center().x - bar_w / 2.0, full.top() + 14.0), vec2(bar_w, 44.0));
+        let mut new_mode = None;
+        let mut cancel = false;
+        egui::Area::new(egui::Id::unique("ov-bar")).fixed_pos(bar.min).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Frame::new().fill(Color32::from_rgb(0x24, 0x26, 0x2B)).corner_radius(10.0).inner_margin(Margin::same(6)).stroke(Stroke::new(1.0, Color32::from_gray(60))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (m, l) in [(Mode::Rectangle, "Rectangle"), (Mode::Window, "Window"), (Mode::FullScreen, "Full screen"), (Mode::Freehand, "Freehand")] {
+                        let on = ov.mode == m;
+                        let b = Button::new(RichText::new(l).color(if on { Color32::WHITE } else { Color32::from_gray(200) })).fill(if on { ACCENT } else { Color32::TRANSPARENT }).min_size(vec2(90.0, 30.0));
+                        if ui.add(b).clicked() {
+                            new_mode = Some(m);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    if ui.add(Button::new("Cancel").min_size(vec2(64.0, 30.0))).on_hover_text("Esc").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+        if let Some(m) = new_mode {
+            ov.mode = m;
+            ov.drag = None;
+            ov.path.clear();
+            self.settings.mode = m;
+            self.settings.save();
+            if m == Mode::FullScreen {
+                return Some(Some(self.overlay.as_ref().unwrap().shot.img.clone()));
+            }
+        }
+        if cancel {
+            return Some(None);
+        }
+        ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        if ov.mode == Mode::Window || ov.mode == Mode::Rectangle {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        result
+    }
+}
+
+/// Freehand: everything outside the drawn shape becomes transparent; the picture is cut to the shape's box.
+fn freehand_cut(img: &RgbaImage, pts: &[(f32, f32)]) -> Option<RgbaImage> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in pts {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    let r = PRect { x: x0.floor() as i32, y: y0.floor() as i32, w: (x1 - x0).ceil() as i32 + 1, h: (y1 - y0).ceil() as i32 + 1 };
+    let mut out = capture::crop(img, r)?;
+    let (ox, oy) = (r.x.max(0) as f32, r.y.max(0) as f32);
+    let (w, h) = out.dimensions();
+    let mut mask = tiny_skia::Pixmap::new(w, h)?;
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(pts[0].0 - ox, pts[0].1 - oy);
+    for p in &pts[1..] {
+        pb.line_to(p.0 - ox, p.1 - oy);
+    }
+    pb.close();
+    let path = pb.finish()?;
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(255, 255, 255, 255);
+    paint.anti_alias = true;
+    mask.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+    for (i, p) in out.pixels_mut().enumerate() {
+        p.0[3] = mask.data()[i * 4 + 3];
+    }
+    Some(out)
+}
+
+// ---------------------------------------------------------------- "copied" popup
+
+impl App {
+    fn toast_viewport(&mut self, ctx: &egui::Context) {
+        let t = self.toast.as_ref().unwrap();
+        let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let (w, h) = (360.0, 92.0);
+        let phys = PRect { x: t.monitor.x + t.monitor.w - ((w + 24.0) * ppp) as i32, y: t.monitor.y + t.monitor.h - ((h + 70.0) * ppp) as i32, w: (w * ppp) as i32, h: (h * ppp) as i32 };
+        let vb = ViewportBuilder::default()
+            .with_title("Floppa Shot")
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_resizable(false)
+            .with_active(false)
+            .with_position([phys.x as f32 / ppp, phys.y as f32 / ppp])
+            .with_inner_size([w, h]);
+        let mut action = 0; // 1 = edit, 2 = close
+        ctx.show_viewport_immediate(ViewportId::from_hash_of("floppa-shot-toast"), vb, |ui, _| {
+            let ctx = ui.ctx().clone();
+            let t = self.toast.as_mut().unwrap();
+            #[cfg(windows)]
+            if !t.placed {
+                t.placed = place_window("Floppa Shot", phys, true, false);
+            }
+            if t.thumb.is_none() {
+                let th = image::imageops::thumbnail(&*t.img, 240, 140);
+                t.thumb = Some(tex_from(&ctx, "toast", &th));
+            }
+            let full = ui.max_rect();
+            let resp = ui.interact(full, ui.scope_id().with("toast"), Sense::click());
+            let p = ui.painter();
+            p.rect_filled(full, 10.0, Color32::from_rgb(0x24, 0x26, 0x2B));
+            p.rect_stroke(full.shrink(0.5), 10.0, Stroke::new(1.0, Color32::from_gray(70)), egui::StrokeKind::Inside);
+            let tex = t.thumb.as_ref().unwrap();
+            let ir = fit(Rect::from_min_size(full.min + vec2(10.0, 10.0), vec2(110.0, h - 20.0)), tex.resolution_vec2().into(), 0.5);
+            p.image(tex.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            p.text(pos2(full.left() + 134.0, full.top() + 22.0), Align2::LEFT_CENTER, &t.text, FontId::proportional(15.0), Color32::WHITE);
+            p.text(pos2(full.left() + 134.0, full.top() + 46.0), Align2::LEFT_CENTER, "Click to mark it up or copy the text", FontId::proportional(12.5), Color32::from_gray(170));
+            let close = Rect::from_center_size(pos2(full.right() - 16.0, full.top() + 16.0), vec2(20.0, 20.0));
+            let cr = ui.interact(close, ui.scope_id().with("x"), Sense::click());
+            let col = if cr.hovered() { Color32::WHITE } else { Color32::from_gray(150) };
+            p.line_segment([close.shrink(5.0).left_top(), close.shrink(5.0).right_bottom()], Stroke::new(1.5, col));
+            p.line_segment([close.shrink(5.0).right_top(), close.shrink(5.0).left_bottom()], Stroke::new(1.5, col));
+            if cr.clicked() {
+                action = 2;
+            } else if resp.clicked() {
+                action = 1;
+            }
+            if resp.hovered() {
+                t.shown = Instant::now();
+            }
+            ctx.request_repaint_after(Duration::from_millis(250));
+        });
+        let t = self.toast.as_ref().unwrap();
+        if action == 0 && t.shown.elapsed() > Duration::from_secs(6) {
+            action = 2;
+        }
+        if action == 1 {
+            let t = self.toast.take().unwrap();
+            self.editor = Some(new_editor((*t.img).clone(), t.path));
+            self.page = Page::Editor;
+            self.main_open = true;
+        } else if action == 2 {
+            self.toast = None;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- main window
+
+impl App {
+    fn main_viewport(&mut self, ctx: &egui::Context) {
+        let vb = ViewportBuilder::default().with_title("Floppa Shot").with_app_id("floppa-shot").with_inner_size([1000.0, 680.0]).with_min_inner_size([560.0, 380.0]).with_icon({
+            let i = image::load_from_memory(crate::ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default();
+            Arc::new(egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() })
+        });
+        let mut close = false;
+        ctx.show_viewport_immediate(main_id(), vb, |ui, _| {
+            let ctx = ui.ctx().clone();
+            if ctx.input(|i| i.viewport().close_requested()) {
+                close = true;
+            }
+            self.main_ui(ui, &ctx);
+        });
+        if close {
+            self.main_open = false;
+            self.finish_editor();
+            if cfg!(windows) && (self.settings.print_screen || self.settings.win_shift_s) && !self.told_background {
+                self.told_background = true;
+                // the toast tells the user once that the keys keep working
+                if self.toast.is_none() {
+                    let img = Arc::new(image::load_from_memory(crate::ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default());
+                    let monitor = capture::grab().map(|s| s.monitor).unwrap_or(PRect { x: 0, y: 0, w: 1920, h: 1080 });
+                    self.toast = Some(Toast { thumb: None, img, path: None, shown: Instant::now(), monitor, placed: false, text: "Still here: press Print Screen".into() });
+                }
+            }
+        }
+    }
+
+    /// Leaving the editor: edits go into the saved file (if it was saved automatically).
+    fn finish_editor(&mut self) {
+        if let Some(ed) = &mut self.editor {
+            if ed.doc.rev != ed.saved_rev {
+                if let Some(p) = &ed.path {
+                    if p.starts_with(self.settings.save_dir()) {
+                        let _ = ed.doc.flatten().save(p);
+                        ed.saved_rev = ed.doc.rev;
+                    }
+                }
+            }
+        }
+        self.load_history();
+    }
+
+    fn main_ui(&mut self, root: &mut Ui, ctx: &egui::Context) {
+        let bg = Color32::from_rgb(0x1B, 0x1C, 0x20);
+        // top bar
+        egui::Panel::top("bar").frame(egui::Frame::new().fill(Color32::from_rgb(0x24, 0x26, 0x2B)).inner_margin(Margin::symmetric(10, 8))).show(root, |ui| {
+            ui.horizontal(|ui| {
+                if ui.add(Button::new(RichText::new("New screenshot").color(Color32::WHITE).strong()).fill(ACCENT).min_size(vec2(130.0, 30.0))).on_hover_text("Ctrl+N or Print Screen").clicked() {
+                    self.finish_editor();
+                    self.start_capture(ctx);
+                }
+                egui::ComboBox::from_id_salt("mode")
+                    .selected_text(mode_name(self.settings.mode))
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        for m in [Mode::Rectangle, Mode::Window, Mode::FullScreen, Mode::Freehand] {
+                            ui.selectable_value(&mut self.settings.mode, m, mode_name(m));
+                        }
+                    });
+                egui::ComboBox::from_id_salt("delay")
+                    .selected_text(if self.settings.delay == 0 { "No delay".to_string() } else { format!("{} s delay", self.settings.delay) })
+                    .width(100.0)
+                    .show_ui(ui, |ui| {
+                        for d in [0, 3, 5, 10] {
+                            ui.selectable_value(&mut self.settings.delay, d, if d == 0 { "No delay".to_string() } else { format!("{d} seconds") });
+                        }
+                    });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.selectable_label(self.page == Page::Settings, "Settings").clicked() {
+                        self.page = if self.page == Page::Settings { if self.editor.is_some() { Page::Editor } else { Page::Home } } else { Page::Settings };
+                        if self.page == Page::Settings {
+                            self.status = system::status();
+                        }
+                    }
+                    if self.editor.is_some() && ui.selectable_label(self.page == Page::Home, "History").clicked() {
+                        self.finish_editor();
+                        self.page = Page::Home;
+                    }
+                });
+            });
+        });
+        if let Some(info) = self.upd.clone() {
+            egui::Panel::top("upd").frame(egui::Frame::new().fill(Color32::from_rgb(0x2A, 0x2C, 0x31)).inner_margin(Margin::symmetric(12, 6))).show(root, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.upd_installing.is_some() {
+                            ui.spinner();
+                            ui.label("Updating...");
+                        } else {
+                            if ui.button("Not now").clicked() {
+                                self.settings.skipped_version = info.version.clone();
+                                self.upd = None;
+                            }
+                            if ui.add(Button::new(RichText::new("Update and restart").color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                                let (tx, rx) = channel();
+                                let inf = info.clone();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(update::install(&inf));
+                                });
+                                self.upd_installing = Some(rx);
+                            }
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.label(RichText::new(format!("Update available: Floppa Shot {}", info.version)).strong());
+                            if !info.notes.is_empty() {
+                                ui.add(egui::Label::new(RichText::new("What's new").weak().underline()).sense(Sense::hover())).on_hover_text(info.notes.clone());
+                            }
+                        });
+                    });
+                });
+            });
+        }
+        if let Some((m, t)) = &self.message {
+            if t.elapsed() > Duration::from_secs(6) {
+                self.message = None;
+            } else {
+                let m = m.clone();
+                egui::Panel::bottom("msg").frame(egui::Frame::new().fill(Color32::from_rgb(0x2A, 0x2C, 0x31)).inner_margin(Margin::symmetric(12, 6))).show(root, |ui| {
+                    ui.label(m);
+                });
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::N)) {
+            self.finish_editor();
+            self.start_capture(ctx);
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg)).show(root, |ui| match self.page {
+            Page::Home => self.home_ui(ui, ctx),
+            Page::Editor => self.editor_ui(ui, ctx),
+            Page::Settings => self.settings_ui(ui),
+        });
+    }
+
+    fn home_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if self.history.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.label(RichText::new(if cfg!(windows) { "Press Print Screen or Win+Shift+S, or click New screenshot." } else { "Click New screenshot, or bind floppa-shot --capture to a key." }).size(16.0).weak());
+            });
+            return;
+        }
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            ui.label(RichText::new("Recent screenshots").strong().size(16.0));
+            if ui.link(self.settings.save_dir().display().to_string()).on_hover_text("Open the folder").clicked() {
+                let d = self.settings.save_dir();
+                let _ = std::fs::create_dir_all(&d);
+                system::open_uri(&d.display().to_string());
+            }
+        });
+        ui.add_space(6.0);
+        if self.history_tex.len() < self.history.len() {
+            // one thumbnail per frame keeps the window quick
+            let p = self.history[self.history_tex.len()].clone();
+            let tex = image::open(&p).ok().map(|i| {
+                let t = i.thumbnail(320, 200).to_rgba8();
+                tex_from(ctx, &p.display().to_string(), &t)
+            });
+            if let Some(t) = tex {
+                self.history_tex.push((p, t));
+            } else {
+                self.history.retain(|x| *x != p);
+            }
+            ctx.request_repaint();
+        }
+        let mut open = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let tile = vec2(220.0, 150.0);
+            let cols = ((ui.available_width() - 20.0) / (tile.x + 12.0)).floor().max(1.0) as usize;
+            egui::Grid::new("hist").spacing(vec2(12.0, 12.0)).min_col_width(tile.x).show(ui, |ui| {
+                for (i, (p, t)) in self.history_tex.iter().enumerate() {
+                    if i == 0 {
+                        ui.add_space(0.0);
+                    }
+                    let (r, resp) = ui.allocate_exact_size(tile + vec2(0.0, 22.0), Sense::click());
+                    let pic = Rect::from_min_size(r.min, tile);
+                    ui.painter().rect_filled(pic, 8.0, if resp.hovered() { Color32::from_gray(52) } else { Color32::from_gray(40) });
+                    let ir = fit(pic.shrink(6.0), t.resolution_vec2().into(), 0.5);
+                    ui.painter().image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    ui.painter().text(pos2(r.left() + 4.0, pic.bottom() + 11.0), Align2::LEFT_CENTER, name.trim_start_matches("Screenshot "), FontId::proportional(12.0), Color32::from_gray(170));
+                    if resp.clicked() {
+                        open = Some(p.clone());
+                    }
+                    if (i + 1) % cols == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+        if let Some(p) = open {
+            self.open_file(&p);
+        }
+    }
+
+    fn editor_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let Some(ed) = self.editor.as_mut() else {
+            self.page = Page::Home;
+            return;
+        };
+        let mut copy = false;
+        let mut save_as = false;
+        // tools
+        egui::Panel::top("tools").frame(egui::Frame::new().fill(Color32::from_rgb(0x20, 0x22, 0x26)).inner_margin(Margin::symmetric(10, 6))).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (t, l, k) in [
+                    (Tool::Pen, "Pen", "P"),
+                    (Tool::Highlighter, "Highlighter", "H"),
+                    (Tool::Rect, "Box", "B"),
+                    (Tool::Arrow, "Arrow", "A"),
+                    (Tool::Blur, "Blur", "Hides passwords and names for good"),
+                    (Tool::Eraser, "Eraser", "E: click a mark to remove it"),
+                    (Tool::Crop, "Crop", "C"),
+                ] {
+                    if ui.selectable_label(ed.tool == t, l).on_hover_text(k).clicked() {
+                        ed.tool = t;
+                    }
+                }
+                ui.separator();
+                for c in COLORS {
+                    let (r, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                    ui.painter().circle_filled(r.center(), 8.0, color32(c));
+                    if self.settings.pen_color == c {
+                        ui.painter().circle_stroke(r.center(), 10.0, Stroke::new(2.0, Color32::WHITE));
+                    }
+                    if resp.clicked() {
+                        self.settings.pen_color = c;
+                    }
+                }
+                ui.add(egui::Slider::new(&mut self.settings.pen_width, 1.0..=24.0).show_value(false)).on_hover_text("Line width");
+                ui.separator();
+                if ui.add_enabled(ed.doc.can_undo(), Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+                    ed.doc.undo();
+                }
+                if ui.add_enabled(ed.doc.can_redo(), Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
+                    ed.doc.redo();
+                }
+                if ed.doc.crop.is_some() && ui.button("Undo crop").clicked() {
+                    ed.doc.set_crop(None);
+                }
+                ui.separator();
+                let reading = ed.ocr.is_some();
+                if ui.add_enabled(!reading, Button::new(if reading { "Reading..." } else { "Copy text" })).on_hover_text("Reads the text in the screenshot").clicked() {
+                    let img = ed.doc.flatten();
+                    let (tx, rx) = channel();
+                    let ctx2 = ctx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::ocr::read_text(&img));
+                        ctx2.request_repaint();
+                    });
+                    ed.ocr = Some(rx);
+                }
+                if ui.add(Button::new(RichText::new("Copy").color(Color32::WHITE)).fill(ACCENT)).on_hover_text("Ctrl+C").clicked() {
+                    copy = true;
+                }
+                if ui.button("Save as").on_hover_text("Ctrl+S").clicked() {
+                    save_as = true;
+                }
+            });
+        });
+        // keys
+        ctx.input(|i| {
+            if i.modifiers.command && i.key_pressed(Key::Z) {
+                if i.modifiers.shift { ed.doc.redo() } else { ed.doc.undo() }
+            }
+            if i.modifiers.command && i.key_pressed(Key::Y) {
+                ed.doc.redo();
+            }
+            if !i.modifiers.command {
+                for (k, t) in [(Key::P, Tool::Pen), (Key::H, Tool::Highlighter), (Key::B, Tool::Rect), (Key::A, Tool::Arrow), (Key::E, Tool::Eraser), (Key::C, Tool::Crop)] {
+                    if i.key_pressed(k) {
+                        ed.tool = t;
+                    }
+                }
+            }
+        });
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::S)) {
+            save_as = true;
+        }
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+            copy = true;
+        }
+
+        // text that was read
+        if let Some(rx) = &ed.ocr {
+            if let Ok(r) = rx.try_recv() {
+                ed.ocr = None;
+                if let Ok(t) = &r {
+                    if !t.is_empty() {
+                        if let Some(c) = self.clipboard.as_mut() {
+                            let _ = c.set_text(t.clone());
+                        }
+                    }
+                }
+                ed.ocr_text = Some(r);
+            }
+        }
+        let mut close_text = false;
+        if let Some(r) = &ed.ocr_text {
+            egui::Panel::right("text").default_size(300.0).frame(egui::Frame::new().fill(Color32::from_rgb(0x22, 0x24, 0x28)).inner_margin(Margin::same(10))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Text in the screenshot").strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close_text = true;
+                        }
+                    });
+                });
+                match r {
+                    Ok(t) if t.is_empty() => {
+                        ui.label(RichText::new("No text found.").weak());
+                    }
+                    Ok(t) => {
+                        ui.label(RichText::new("Copied to the clipboard. You can also select parts of it here.").weak().small());
+                        let mut s = t.clone();
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            ui.add(egui::TextEdit::multiline(&mut s).desired_width(f32::INFINITY).desired_rows(20));
+                        });
+                    }
+                    Err(e) => {
+                        ui.label(RichText::new(e.clone()).color(Color32::from_rgb(0xE0, 0x70, 0x70)));
+                    }
+                }
+            });
+        }
+        if close_text {
+            ed.ocr_text = None;
+        }
+
+        // canvas
+        let area = ui.available_rect_before_wrap().shrink(16.0);
+        // the picture is only uploaded again when the blurred areas change
+        let mut key: u64 = 1469598103934665603;
+        for m in &ed.doc.marks {
+            if let Kind::Blur(a, b) = m.kind {
+                for v in [a.0, a.1, b.0, b.1] {
+                    key = (key ^ v.to_bits() as u64).wrapping_mul(1099511628211);
+                }
+            }
+        }
+        if ed.tex.as_ref().map(|t| t.0) != Some(key) {
+            let shown = ed.doc.blurred_base();
+            ed.tex = Some((key, tex_from(ctx, "edit", &shown)));
+        }
+        let ppp = ctx.pixels_per_point();
+        let (iw, ih) = (ed.doc.base.width() as f32, ed.doc.base.height() as f32);
+        let pic = fit(area, [iw, ih], ppp);
+        let s = pic.width() / iw;
+        let to_img = |p: Pos2| ((p.x - pic.left()) / s, (p.y - pic.top()) / s);
+        let to_scr = |p: (f32, f32)| pos2(pic.left() + p.0 * s, pic.top() + p.1 * s);
+        let resp = ui.interact(pic, ui.scope_id().with("canvas"), Sense::click_and_drag());
+        let painter = ui.painter_at(area.expand(16.0));
+        painter.rect_filled(pic.expand(1.0), 0.0, Color32::from_gray(70));
+        painter.image(ed.tex.as_ref().unwrap().1.id(), pic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let color = self.settings.pen_color;
+        let width = self.settings.pen_width;
+
+        // input
+        let p_img = resp.interact_pointer_pos().map(to_img);
+        if resp.drag_started() {
+            // start exactly where the button went down, not where the drag was noticed
+            if let Some(p) = ctx.input(|i| i.pointer.press_origin()).map(to_img).or(p_img) {
+                ed.drag = Some(p);
+                ed.drawing = match ed.tool {
+                    Tool::Pen => Some(Mark { kind: Kind::Pen(vec![p]), color, width }),
+                    Tool::Highlighter => Some(Mark { kind: Kind::Highlight(vec![p]), color, width: width * 4.0 + 8.0 }),
+                    Tool::Rect => Some(Mark { kind: Kind::Rect(p, p), color, width }),
+                    Tool::Arrow => Some(Mark { kind: Kind::Arrow(p, p), color, width }),
+                    Tool::Blur => Some(Mark { kind: Kind::Blur(p, p), color, width: 0.0 }),
+                    _ => None,
+                };
+            }
+        }
+        if let (Some(m), Some(p)) = (&mut ed.drawing, p_img) {
+            match &mut m.kind {
+                Kind::Pen(v) | Kind::Highlight(v) => {
+                    if v.last().map(|l| (l.0 - p.0).abs() + (l.1 - p.1).abs() > 1.0).unwrap_or(true) {
+                        v.push(p);
+                    }
+                }
+                Kind::Rect(_, b) | Kind::Arrow(_, b) | Kind::Blur(_, b) => *b = p,
+            }
+        }
+        let mut crop_preview = None;
+        if ed.tool == Tool::Crop {
+            if let (Some(a), Some(p)) = (ed.drag, p_img) {
+                crop_preview = Some((a, p));
+            }
+        }
+        if resp.drag_stopped() {
+            if let Some(m) = ed.drawing.take() {
+                if std::env::var_os("FS_DEBUG").is_some() {
+                    eprintln!("push {:?}", m.kind);
+                }
+                ed.doc.push(m);
+            }
+            if let Some((a, b)) = crop_preview.take() {
+                let (x0, y0, x1, y1) = editor::norm(a, b);
+                if x1 - x0 > 4.0 && y1 - y0 > 4.0 {
+                    let cur = ed.doc.crop.unwrap_or(PRect { x: 0, y: 0, w: iw as i32, h: ih as i32 });
+                    if let Some(c) = (PRect { x: x0 as i32, y: y0 as i32, w: (x1 - x0) as i32, h: (y1 - y0) as i32 }).intersect(&cur) {
+                        ed.doc.set_crop(Some(c));
+                    }
+                }
+            }
+            ed.drag = None;
+            if self.settings.copy_to_clipboard {
+                copy = true; // like the Snipping Tool: edits are copied right away
+            }
+        }
+        if ed.tool == Tool::Eraser && (resp.clicked() || resp.dragged()) {
+            if let Some(p) = p_img {
+                if ed.doc.erase_at(p, 6.0 / s) && self.settings.copy_to_clipboard {
+                    copy = true;
+                }
+            }
+        }
+        if resp.hovered() {
+            ctx.set_cursor_icon(if ed.tool == Tool::Eraser { egui::CursorIcon::Default } else { egui::CursorIcon::Crosshair });
+        }
+
+        // draw marks (and the one being drawn)
+        let marks: Vec<&Mark> = ed.doc.marks.iter().chain(ed.drawing.iter()).collect();
+        for m in marks {
+            let st = Stroke::new(m.width * s, color32(m.color));
+            match &m.kind {
+                Kind::Pen(v) => {
+                    let pts: Vec<Pos2> = v.iter().map(|p| to_scr(*p)).collect();
+                    if pts.len() == 1 {
+                        painter.circle_filled(pts[0], m.width * s / 2.0, color32(m.color));
+                    } else {
+                        painter.add(egui::Shape::line(pts, st));
+                    }
+                }
+                Kind::Highlight(v) => {
+                    let c = m.color;
+                    let pts: Vec<Pos2> = v.iter().map(|p| to_scr(*p)).collect();
+                    painter.add(egui::Shape::line(pts, Stroke::new(m.width * s, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 110))));
+                }
+                Kind::Rect(a, b) => {
+                    painter.rect_stroke(Rect::from_two_pos(to_scr(*a), to_scr(*b)), 0.0, st, egui::StrokeKind::Middle);
+                }
+                Kind::Arrow(a, b) => {
+                    for seg in editor::arrow_lines(*a, *b, m.width) {
+                        painter.add(egui::Shape::line(seg.into_iter().map(to_scr).collect(), st));
+                    }
+                }
+                Kind::Blur(a, b) => {
+                    if ed.drawing.as_ref().map(|d| std::ptr::eq(d, m)).unwrap_or(false) {
+                        painter.rect_filled(Rect::from_two_pos(to_scr(*a), to_scr(*b)), 0.0, Color32::from_gray(128).gamma_multiply(0.6));
+                    }
+                }
+            }
+        }
+        // crop: darken what is cut away
+        let crop_r = crop_preview
+            .map(|(a, b)| {
+                let (x0, y0, x1, y1) = editor::norm(a, b);
+                Rect::from_min_max(to_scr((x0, y0)), to_scr((x1, y1)))
+            })
+            .or(ed.doc.crop.map(|c| Rect::from_min_size(to_scr((c.x as f32, c.y as f32)), vec2(c.w as f32 * s, c.h as f32 * s))));
+        if let Some(r) = crop_r {
+            let dim = Color32::from_black_alpha(160);
+            painter.rect_filled(Rect::from_min_max(pic.min, pos2(pic.right(), r.top())), 0.0, dim);
+            painter.rect_filled(Rect::from_min_max(pos2(pic.left(), r.bottom()), pic.max), 0.0, dim);
+            painter.rect_filled(Rect::from_min_max(pos2(pic.left(), r.top()), pos2(r.left(), r.bottom())), 0.0, dim);
+            painter.rect_filled(Rect::from_min_max(pos2(r.right(), r.top()), pos2(pic.right(), r.bottom())), 0.0, dim);
+            painter.rect_stroke(r, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Outside);
+        }
+
+        if copy {
+            let img = ed.doc.flatten();
+            let ok = self.copy_image(&img);
+            if !ctx.input(|i| i.pointer.any_down()) {
+                if ok && !resp.drag_stopped() {
+                    self.flash("Copied.".into());
+                }
+            }
+        }
+        if save_as {
+            let ed = self.editor.as_mut().unwrap();
+            let name = ed.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Screenshot.png".into());
+            if let Some(p) = rfd::FileDialog::new().set_file_name(&name).add_filter("PNG picture", &["png"]).add_filter("JPEG picture", &["jpg", "jpeg"]).save_file() {
+                let img = ed.doc.flatten();
+                let r = if p.extension().map(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")).unwrap_or(false) {
+                    image::DynamicImage::ImageRgba8(img).to_rgb8().save(&p)
+                } else {
+                    img.save(&p)
+                };
+                match r {
+                    Ok(()) => {
+                        ed.path = Some(p.clone());
+                        ed.saved_rev = ed.doc.rev;
+                        self.flash(format!("Saved {}", p.display()));
+                    }
+                    Err(e) => self.flash(format!("Couldn't save: {e}")),
+                }
+            }
+        }
+    }
+
+    fn settings_ui(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.vertical(|ui| {
+                    ui.set_max_width(640.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let section = |ui: &mut Ui, t: &str| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(t).strong().size(17.0));
+                    };
+                    section(ui, "After a screenshot");
+                    ui.checkbox(&mut self.settings.copy_to_clipboard, "Copy it to the clipboard (edits too)");
+                    ui.checkbox(&mut self.settings.auto_save, "Save it automatically");
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Folder: {}", self.settings.save_dir().display())).weak());
+                        if ui.button("Change").clicked() {
+                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                self.settings.save_dir = Some(d);
+                                self.load_history();
+                            }
+                        }
+                    });
+                    ui.checkbox(&mut self.settings.open_editor, "Open the editor right away (otherwise a small popup shows it)");
+
+                    #[cfg(windows)]
+                    {
+                        section(ui, "Keys");
+                        if ui.checkbox(&mut self.settings.print_screen, "Print Screen takes a screenshot with Floppa Shot").changed() {
+                            crate::hotkey::PRINT_SCREEN.store(self.settings.print_screen, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        if ui.checkbox(&mut self.settings.win_shift_s, "Win+Shift+S takes a screenshot with Floppa Shot").changed() {
+                            crate::hotkey::WIN_SHIFT_S.store(self.settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        ui.label(RichText::new("Floppa Shot waits in the background (tray icon) so the keys work instantly. It uses almost no memory and no CPU while it waits.").weak().small());
+
+                        section(ui, "Make it your screenshot tool");
+                        let st = self.status.clone();
+                        ui.horizontal(|ui| {
+                            ui.label(if st.installed { "1. Installed (Start menu, Installed apps)." } else { "1. Install: Start menu entry, and uninstall like any app." });
+                            if !st.running_installed && ui.button(if st.installed { "Update the installed copy" } else { "Install" }).clicked() {
+                                match system::install() {
+                                    Ok(()) => self.flash("Installed. Floppa Shot is in your Start menu now.".into()),
+                                    Err(e) => self.flash(e),
+                                }
+                                self.status = system::status();
+                            }
+                        });
+                        let mut auto = st.autostart;
+                        if ui.checkbox(&mut auto, "2. Start with Windows (so Print Screen works right after you sign in)").changed() {
+                            if let Err(e) = system::set_autostart(auto) {
+                                self.flash(e);
+                            }
+                            self.settings.start_with_windows = auto;
+                            self.status = system::status();
+                        }
+                        let mut win_ps = st.windows_print_screen;
+                        if ui.checkbox(&mut win_ps, "3. Windows' own Print Screen shortcut (switch off, so only Floppa Shot reacts)").changed() {
+                            if let Err(e) = system::set_windows_print_screen(win_ps) {
+                                self.flash(e);
+                            }
+                            self.status = system::status();
+                        }
+                        ui.horizontal(|ui| {
+                            match self.snipping_tool {
+                                None => {
+                                    if ui.button("4. Check for the Windows Snipping Tool").clicked() {
+                                        self.snipping_tool = Some(system::snipping_tool_installed());
+                                    }
+                                }
+                                Some(true) => {
+                                    ui.label("4. The Snipping Tool app is installed.");
+                                    if ui.button("Remove it").on_hover_text("Uninstalls it for your user. You can get it back from the Microsoft Store any time.").clicked() {
+                                        match system::remove_snipping_tool() {
+                                            Ok(()) => {
+                                                self.snipping_tool = Some(false);
+                                                self.flash("The Snipping Tool was removed.".into());
+                                            }
+                                            Err(e) => self.flash(e),
+                                        }
+                                    }
+                                }
+                                Some(false) => {
+                                    ui.label("4. The Snipping Tool app isn't installed.");
+                                    if ui.button("Reinstall it").clicked() {
+                                        system::reinstall_snipping_tool();
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        section(ui, "Keys");
+                        ui.label("Bind this command to a key in your desktop's keyboard settings:");
+                        let mut cmd = format!("{} --capture", system::installed_exe().display());
+                        ui.add(egui::TextEdit::singleline(&mut cmd).desired_width(f32::INFINITY));
+                        let st = self.status.clone();
+                        if !st.installed && ui.button("Install (app menu entry)").clicked() {
+                            match system::install() {
+                                Ok(()) => self.flash("Installed.".into()),
+                                Err(e) => self.flash(e),
+                            }
+                            self.status = system::status();
+                        }
+                    }
+
+                    section(ui, "Updates");
+                    ui.checkbox(&mut self.settings.check_updates, "Look for updates once a day");
+                    section(ui, "About");
+                    ui.label(format!("Floppa Shot {}", crate::VERSION));
+                    ui.horizontal(|ui| {
+                        if ui.link("Website").clicked() {
+                            system::open_url("https://floppashot.pages.dev");
+                        }
+                        if ui.link("Source code").clicked() {
+                            system::open_url("https://github.com/KianFloppa/floppa-shot");
+                        }
+                        if ui.link("Support on Patreon").clicked() {
+                            system::open_url("https://www.patreon.com/c/kianfloppa");
+                        }
+                    });
+                    #[cfg(windows)]
+                    if ui.button("Quit Floppa Shot (keys stop working until it starts again)").clicked() {
+                        self.settings.save();
+                        crate::ipc::clear();
+                        std::process::exit(0);
+                    }
+                    ui.add_space(30.0);
+                });
+            });
+        });
+        self.settings.save();
+    }
+}
+
+fn mode_name(m: Mode) -> &'static str {
+    match m {
+        Mode::Rectangle => "Rectangle",
+        Mode::Window => "Window",
+        Mode::FullScreen => "Full screen",
+        Mode::Freehand => "Freehand",
+    }
+}
+
+#[allow(dead_code)]
+fn _unused(_: CornerRadius) {}
