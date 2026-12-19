@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.1.1",
+  "date": "2026-12-19",
+  "notes": "New logo. Fixes: quitting Floppa Shot while recording now finishes the video properly (before, that file couldn't be played). Recordings now have sound on PCs whose sound output is set to 96 or 192 kHz (before, those videos were silent). On slow PCs a recording now stays in step with real time instead of falling behind the sound. New: the popup after a screenshot or recording has Show in folder."
+ },
+ {
   "version": "1.1.0",
   "date": "2026-12-19",
   "notes": "New: screen recording. Win+Shift+R (or Record screen) records an area, a window or the whole screen as an MP4 video with the PC's sound, made by your graphics card's video encoder so games keep their FPS. The recording bar never shows up in the video. New: All screens takes every monitor in one screenshot. New: zoom in the editor with Ctrl and the mouse wheel."
