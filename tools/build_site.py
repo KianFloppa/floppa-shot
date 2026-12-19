@@ -200,6 +200,7 @@ def home():
 <h2>The editor</h2>
 <img class="shot wide" src="/assets/shot-editor.png" width="1000" height="560" alt="The Floppa Shot editor with a red box, an arrow and a blurred area on a screenshot" loading="lazy">
 </div>
+<div class="wrap"><div class="more"><h2>More free tools</h2><div class="more-list"><a href="https://floppanotepad.pages.dev/"><img src="/assets/more-floppa-notepad.png" alt="" width="40" height="40" loading="lazy"><span><b>Floppad</b>A fast notepad without AI or bloat. Replaces Windows Notepad.</span></a><a href="https://floppamedia.pages.dev/"><img src="/assets/more-floppa-media.png" alt="" width="40" height="40" loading="lazy"><span><b>Floppa Media</b>Pictures, videos and music in one fast player. Replaces Photos and Media Player.</span></a></div></div></div>
 <div class="wrap"><div class="support">
 <p><b>Free, no ads, no account.</b> Made by KianFloppa. Support on Patreon means more time for Floppa Shot and my other game projects and content.</p>
 <a class="btn-line" href="{PATREON}" rel="noopener">Support on Patreon</a>

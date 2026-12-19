@@ -326,3 +326,12 @@ table.cmp td.no { color: var(--muted); }
 /* real screenshots of the app */
 img.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
 img.shot.wide { margin: 14px 0 4px; }
+
+/* more free tools */
+.more { padding: 26px 0 6px; border-top: 1px solid var(--line); }
+.more h2 { margin: 0 0 12px; font-size: 20px; }
+.more-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.more-list a { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--soft); }
+.more-list a:hover { border-color: var(--on); }
+.more-list img { width: 40px; height: 40px; flex: none; }
+.more-list b { display: block; color: var(--text); margin-bottom: 3px; }
