@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.0.2",
+  "date": "2026-12-19",
+  "notes": "Settings has a Check now button for updates, like the other apps. Fixed a mistake in the history grid on the start screen."
+ },
+ {
   "version": "1.0.1",
   "date": "2026-12-19",
   "notes": "No more white flash when the capture screen, the popup or the window opens. New: Keep the Snipping Tool removed. Windows normally puts it back after updates; this stops that (Windows asks for admin permission once), and Floppa Shot removes it again if it ever returns."

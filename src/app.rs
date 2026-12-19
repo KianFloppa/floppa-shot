@@ -100,6 +100,8 @@ pub struct App {
     upd: Option<update::Info>,
     upd_rx: Option<Receiver<Result<update::Info, String>>>,
     upd_installing: Option<Receiver<Result<PathBuf, String>>>,
+    upd_manual: bool,
+    upd_message: Option<String>,
     snipping_tool: Option<bool>,
     told_background: bool,
     reopen_after: bool,
@@ -183,6 +185,8 @@ impl App {
             upd: None,
             upd_rx: None,
             upd_installing: None,
+            upd_manual: false,
+            upd_message: None,
             snipping_tool: None,
             told_background: false,
             reopen_after: false,
@@ -473,9 +477,23 @@ impl eframe::App for App {
         if let Some(rx) = &self.upd_rx {
             if let Ok(r) = rx.try_recv() {
                 self.upd_rx = None;
-                if let Ok(info) = r {
-                    if update::newer(&info.version, crate::VERSION) && info.version != self.settings.skipped_version {
-                        self.upd = Some(info);
+                let manual = std::mem::take(&mut self.upd_manual);
+                match r {
+                    Ok(info) if update::newer(&info.version, crate::VERSION) => {
+                        if manual || info.version != self.settings.skipped_version {
+                            self.upd_message = None;
+                            self.upd = Some(info);
+                        }
+                    }
+                    Ok(_) => {
+                        if manual {
+                            self.upd_message = Some(format!("You have the newest version ({}).", crate::VERSION));
+                        }
+                    }
+                    Err(e) => {
+                        if manual {
+                            self.upd_message = Some(format!("Couldn't check for updates: {e}"));
+                        }
                     }
                 }
             }
@@ -1060,9 +1078,6 @@ impl App {
             let cols = ((ui.available_width() - 20.0) / (tile.x + 12.0)).floor().max(1.0) as usize;
             egui::Grid::new("hist").spacing(vec2(12.0, 12.0)).min_col_width(tile.x).show(ui, |ui| {
                 for (i, (p, t)) in self.history_tex.iter().enumerate() {
-                    if i == 0 {
-                        ui.add_space(0.0);
-                    }
                     let (r, resp) = ui.allocate_exact_size(tile + vec2(0.0, 22.0), Sense::click());
                     let pic = Rect::from_min_size(r.min, tile);
                     ui.painter().rect_filled(pic, 8.0, if resp.hovered() { Color32::from_gray(52) } else { Color32::from_gray(40) });
@@ -1522,7 +1537,24 @@ impl App {
                     }
 
                     section(ui, "Updates");
-                    ui.checkbox(&mut self.settings.check_updates, "Look for updates once a day");
+                    ui.checkbox(&mut self.settings.check_updates, "Check for updates automatically (once a day)");
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(self.upd_rx.is_none(), Button::new(if self.upd_rx.is_some() { "Checking..." } else { "Check now" })).clicked() {
+                            self.upd_manual = true;
+                            self.upd_message = None;
+                            self.settings.last_update_check = chrono::Utc::now().timestamp();
+                            let (tx, rx) = channel();
+                            let ctx2 = ui.ctx().clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(update::check());
+                                ctx2.request_repaint();
+                            });
+                            self.upd_rx = Some(rx);
+                        }
+                        if let Some(m) = &self.upd_message {
+                            ui.label(m.clone());
+                        }
+                    });
                     section(ui, "About");
                     ui.label(format!("Floppa Shot {}", crate::VERSION));
                     ui.horizontal(|ui| {

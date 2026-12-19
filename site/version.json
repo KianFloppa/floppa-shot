@@ -1,13 +1,13 @@
 {
-  "version": "1.0.1",
-  "notes": "No more white flash when the capture screen, the popup or the window opens. New: Keep the Snipping Tool removed. Windows normally puts it back after updates; this stops that (Windows asks for admin permission once), and Floppa Shot removes it again if it ever returns.",
+  "version": "1.0.2",
+  "notes": "Settings has a Check now button for updates, like the other apps. Fixed a mistake in the history grid on the start screen.",
   "date": "2026-12-19",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "831166ac08213a657acf04c53ee8c803bbf02e83cb0b726d46220363be246f2b"
+    "sha256": "6fe68e6f05527578f765b404d4dcd69931d2a5eda3ff743c5861b6648a54c7b2"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "2a8c878d49bbe01aee813f81d1ebb84394b4c4649cf1f8a6a2ec44510a8efce1"
+    "sha256": "58dfc8ff31491b6a4e836979f6132732e8bd80c89c4ff18a6c7100669793d846"
   }
 }
