@@ -333,11 +333,13 @@ def replace_page():
 <p>Windows 11 has its own setting that sends Print Screen to the Snipping Tool. Switching it off keeps Windows out of it, also at moments when Floppa Shot isn't running. It's the same switch as <b>Settings &gt; Accessibility &gt; Keyboard &gt; Use the Print screen key to open screen capture</b>.</p>
 <h2>4. Remove the Snipping Tool app</h2>
 <p>The Snipping Tool is a normal Store app that can be uninstalled for your user. Floppa Shot does it with one click, and shows a <b>Reinstall it</b> button afterwards that opens the official Snipping Tool page in the Microsoft Store, in case you ever want it back (for example for screen recording, until Floppa Shot has it).</p>
+<h2>5. Keep it removed</h2>
+<p>Windows keeps a copy of the Snipping Tool for all users and quietly puts it back after updates. <b>Keep it removed</b> deletes that copy and marks the app as removed, the standard Windows way to stop it coming back (Windows asks for admin permission once). If it still turns up, Floppa Shot removes it again the next time it starts. Unticking it lets Windows bring the Snipping Tool back.</p>
 <h2>Undoing it all</h2>
 <ul class="ticks">
 <li><b>Keys</b><span>Untick them in Settings, or quit Floppa Shot from its tray icon.</span></li>
 <li><b>Install and start with Windows</b><span>Windows Settings &gt; Apps &gt; Installed apps &gt; Floppa Shot &gt; Uninstall. That also switches Windows' own Print Screen shortcut back on.</span></li>
-<li><b>The Snipping Tool</b><span>Reinstall it from the Microsoft Store.</span></li>
+<li><b>The Snipping Tool</b><span>Untick <b>Keep it removed</b>, then reinstall it from the Microsoft Store.</span></li>
 </ul>
 <p><a class="btn-dl" href="/download/">Download Floppa Shot</a></p>
 </div>"""

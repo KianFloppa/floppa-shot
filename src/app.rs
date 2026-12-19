@@ -46,6 +46,7 @@ struct Overlay {
     path: Vec<Pos2>,
     placed: bool,
     opened: Instant,
+    frames: u32,
 }
 
 struct Toast {
@@ -56,6 +57,7 @@ struct Toast {
     monitor: PRect,
     placed: bool,
     text: String,
+    frames: u32,
 }
 
 struct EditorView {
@@ -101,6 +103,8 @@ pub struct App {
     snipping_tool: Option<bool>,
     told_background: bool,
     reopen_after: bool,
+    /// frames drawn in the main window since it opened (it's shown after the first one)
+    main_frames: u32,
     /// a screenshot is being taken on another thread
     waiting: bool,
     #[cfg(windows)]
@@ -182,11 +186,20 @@ impl App {
             snipping_tool: None,
             told_background: false,
             reopen_after: false,
+            main_frames: 0,
             waiting: args.capture || args.selftest.is_some(),
             #[cfg(windows)]
             _tray: tray,
         };
         app.load_history();
+        #[cfg(windows)]
+        if app.settings.keep_snipping_tool_removed && args.selftest.is_none() {
+            std::thread::spawn(|| {
+                if system::snipping_tool_installed() {
+                    let _ = system::remove_snipping_tool();
+                }
+            });
+        }
         if args.selftest.is_some() {
             // the test goes through the same path as the keys, from another thread
             let (inbox2, ctx2) = (app.inbox.clone(), ctx.clone());
@@ -296,7 +309,7 @@ impl App {
                 (false, Some(_)) => "Saved",
                 (false, None) => "Screenshot taken",
             };
-            self.toast = Some(Toast { thumb: None, img: Arc::new(img), path, shown: Instant::now(), monitor, placed: false, text: text.into() });
+            self.toast = Some(Toast { thumb: None, img: Arc::new(img), path, shown: Instant::now(), monitor, placed: false, text: text.into(), frames: 0 });
         }
     }
 
@@ -304,6 +317,7 @@ impl App {
         // our own windows shouldn't end up in the picture: close them, then take it a moment later
         let was_open = self.main_open;
         self.main_open = false;
+        self.main_frames = 0;
         self.toast = None;
         self.reopen_after = was_open;
         let wait = if was_open { 250 } else { 0 } + self.settings.delay as u64 * 1000;
@@ -323,7 +337,7 @@ impl App {
                     self.waiting = false;
                     if self.overlay.is_none() {
                         self.toast = None;
-                        self.overlay = Some(Overlay { shot: s, tex: None, mode: self.settings.mode, drag: None, path: Vec::new(), placed: false, opened: Instant::now() });
+                        self.overlay = Some(Overlay { shot: s, tex: None, mode: self.settings.mode, drag: None, path: Vec::new(), placed: false, opened: Instant::now(), frames: 0 });
                     }
                 }
                 Req::Failed(e) => {
@@ -514,7 +528,9 @@ impl App {
         let ov = self.overlay.as_ref().unwrap();
         let m = ov.shot.monitor;
         let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+        // windows start hidden and appear once their first picture is drawn (no white flash)
         let vb = ViewportBuilder::default()
+            .with_visible(false)
             .with_title(OVERLAY_TITLE)
             .with_decorations(false)
             .with_always_on_top()
@@ -546,15 +562,21 @@ impl App {
     /// Returns Some(Some(picture)) when an area was picked, Some(None) when cancelled.
     fn overlay_ui(&mut self, root: &mut Ui, ctx: &egui::Context) -> Option<Option<RgbaImage>> {
         let ov = self.overlay.as_mut().unwrap();
-        #[cfg(windows)]
-        if !ov.placed {
-            ov.placed = place_window(OVERLAY_TITLE, ov.shot.monitor, true, true);
-            ctx.request_repaint();
+        ov.frames += 1;
+        if ov.frames >= 2 && !ov.placed {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            #[cfg(windows)]
+            {
+                ov.placed = place_window(OVERLAY_TITLE, ov.shot.monitor, true, true);
+            }
+            #[cfg(not(windows))]
+            {
+                ov.placed = true;
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
         }
-        #[cfg(not(windows))]
         if !ov.placed {
-            ov.placed = true;
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            ctx.request_repaint();
         }
         if ov.tex.is_none() {
             ov.tex = Some(tex_from(ctx, "frozen", &ov.shot.img));
@@ -781,6 +803,7 @@ impl App {
         let (w, h) = (360.0, 92.0);
         let phys = PRect { x: t.monitor.x + t.monitor.w - ((w + 24.0) * ppp) as i32, y: t.monitor.y + t.monitor.h - ((h + 70.0) * ppp) as i32, w: (w * ppp) as i32, h: (h * ppp) as i32 };
         let vb = ViewportBuilder::default()
+            .with_visible(false)
             .with_title("Floppa Shot")
             .with_decorations(false)
             .with_always_on_top()
@@ -793,9 +816,20 @@ impl App {
         ctx.show_viewport_immediate(ViewportId::from_hash_of("floppa-shot-toast"), vb, |ui, _| {
             let ctx = ui.ctx().clone();
             let t = self.toast.as_mut().unwrap();
-            #[cfg(windows)]
+            t.frames += 1;
+            if t.frames >= 2 && !t.placed {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                #[cfg(windows)]
+                {
+                    t.placed = place_window("Floppa Shot", phys, true, false);
+                }
+                #[cfg(not(windows))]
+                {
+                    t.placed = true;
+                }
+            }
             if !t.placed {
-                t.placed = place_window("Floppa Shot", phys, true, false);
+                ctx.request_repaint();
             }
             if t.thumb.is_none() {
                 let th = image::imageops::thumbnail(&*t.img, 240, 140);
@@ -845,13 +879,21 @@ impl App {
 
 impl App {
     fn main_viewport(&mut self, ctx: &egui::Context) {
-        let vb = ViewportBuilder::default().with_title("Floppa Shot").with_app_id("floppa-shot").with_inner_size([1000.0, 680.0]).with_min_inner_size([560.0, 380.0]).with_icon({
+        let vb = ViewportBuilder::default().with_visible(false).with_title("Floppa Shot").with_app_id("floppa-shot").with_inner_size([1000.0, 680.0]).with_min_inner_size([560.0, 380.0]).with_icon({
             let i = image::load_from_memory(crate::ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default();
             Arc::new(egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() })
         });
         let mut close = false;
+        self.main_frames += 1;
+        let show_now = self.main_frames == 2;
         ctx.show_viewport_immediate(main_id(), vb, |ui, _| {
             let ctx = ui.ctx().clone();
+            if show_now {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            } else if self.main_frames < 2 {
+                ctx.request_repaint();
+            }
             if ctx.input(|i| i.viewport().close_requested()) {
                 close = true;
             }
@@ -859,6 +901,7 @@ impl App {
         });
         if close {
             self.main_open = false;
+            self.main_frames = 0;
             self.finish_editor();
             if cfg!(windows) && (self.settings.print_screen || self.settings.win_shift_s) && !self.told_background {
                 self.told_background = true;
@@ -866,7 +909,7 @@ impl App {
                 if self.toast.is_none() {
                     let img = Arc::new(image::load_from_memory(crate::ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default());
                     let monitor = capture::grab().map(|s| s.monitor).unwrap_or(PRect { x: 0, y: 0, w: 1920, h: 1080 });
-                    self.toast = Some(Toast { thumb: None, img, path: None, shown: Instant::now(), monitor, placed: false, text: "Still here: press Print Screen".into() });
+                    self.toast = Some(Toast { thumb: None, img, path: None, shown: Instant::now(), monitor, placed: false, text: "Still here: press Print Screen".into(), frames: 0 });
                 }
             }
         }
@@ -1431,11 +1474,36 @@ impl App {
                                 Some(false) => {
                                     ui.label("4. The Snipping Tool app isn't installed.");
                                     if ui.button("Reinstall it").clicked() {
+                                        self.settings.keep_snipping_tool_removed = false;
                                         system::reinstall_snipping_tool();
                                     }
                                 }
                             }
                         });
+                        let mut keep = self.settings.keep_snipping_tool_removed;
+                        if ui
+                            .checkbox(&mut keep, "5. Keep it removed (Windows puts it back after updates otherwise)")
+                            .on_hover_text("Removes the copy Windows keeps for all users and tells Windows not to reinstall it. Windows asks for admin permission once. Floppa Shot also removes it again if it ever comes back.")
+                            .changed()
+                        {
+                            if keep {
+                                match system::keep_snipping_tool_removed() {
+                                    Ok(()) => {
+                                        self.settings.keep_snipping_tool_removed = true;
+                                        self.snipping_tool = Some(false);
+                                        self.flash("Done: the Snipping Tool stays removed.".into());
+                                    }
+                                    Err(e) => {
+                                        self.settings.keep_snipping_tool_removed = true;
+                                        self.flash(e);
+                                    }
+                                }
+                            } else {
+                                self.settings.keep_snipping_tool_removed = false;
+                                let _ = system::allow_snipping_tool_back();
+                                self.flash("Windows may bring the Snipping Tool back again (or reinstall it from the Store).".into());
+                            }
+                        }
                     }
                     #[cfg(not(windows))]
                     {

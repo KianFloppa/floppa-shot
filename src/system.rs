@@ -163,6 +163,35 @@ mod win {
     pub fn remove_snipping_tool() -> Result<(), String> {
         powershell("Get-AppxPackage -Name Microsoft.ScreenSketch | Remove-AppxPackage -ErrorAction Stop").map(|_| ())
     }
+    /// Windows keeps a copy of the Snipping Tool for every user and puts it back after updates.
+    /// This removes that copy and marks it as removed, so it stays gone (asks for admin once).
+    pub fn keep_snipping_tool_removed() -> Result<(), String> {
+        remove_snipping_tool().ok();
+        let inner = "Get-AppxProvisionedPackage -Online | Where-Object DisplayName -eq 'Microsoft.ScreenSketch' | Remove-AppxProvisionedPackage -Online -AllUsers -ErrorAction SilentlyContinue; \
+            New-Item -Force -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Appx\\AppxAllUserStore\\Deprovisioned\\Microsoft.ScreenSketch_8wekyb3d8bbwe' | Out-Null";
+        let script = format!("Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command',\"{}\"", inner.replace('"', "`\""));
+        powershell(&script).map(|_| ())?;
+        if deprovisioned() {
+            Ok(())
+        } else {
+            Err("Windows didn't allow it (the admin question was declined?). The Snipping Tool is removed for now, but Windows may bring it back.".into())
+        }
+    }
+
+    /// Whether Windows was told not to bring the Snipping Tool back.
+    pub fn deprovisioned() -> bool {
+        RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Deprovisioned\Microsoft.ScreenSketch_8wekyb3d8bbwe")
+            .is_ok()
+    }
+
+    /// Undo of the above: lets Windows bring the Snipping Tool back again.
+    pub fn allow_snipping_tool_back() -> Result<(), String> {
+        let inner = "Remove-Item -Force -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Appx\\AppxAllUserStore\\Deprovisioned\\Microsoft.ScreenSketch_8wekyb3d8bbwe' -ErrorAction SilentlyContinue";
+        let script = format!("Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command',\"{inner}\"");
+        powershell(&script).map(|_| ())
+    }
+
     pub fn reinstall_snipping_tool() {
         // the official Snipping Tool page in the Microsoft Store
         open_uri("ms-windows-store://pdp/?ProductId=9MZ95KL8MR0L");
