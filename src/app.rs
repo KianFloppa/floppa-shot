@@ -665,6 +665,18 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // quitting (tray menu, sign-out) while recording: finish the video file first, or it won't play
+        if let Some(r) = self.rec.take() {
+            match r.state {
+                RecState::Recording(rec) => {
+                    let _ = rec.stop();
+                }
+                RecState::Saving(rx) => {
+                    let _ = rx.recv_timeout(Duration::from_secs(20));
+                }
+                _ => {}
+            }
+        }
         self.settings.save();
         crate::ipc::clear();
     }
@@ -1013,7 +1025,7 @@ impl App {
             .with_active(false)
             .with_position([phys.x as f32 / ppp, phys.y as f32 / ppp])
             .with_inner_size([w, h]);
-        let mut action = 0; // 1 = edit, 2 = close
+        let mut action = 0; // 1 = edit, 2 = close, 3 = show in folder
         ctx.show_viewport_immediate(ViewportId::from_hash_of("floppa-shot-toast"), vb, |ui, _| {
             let ctx = ui.ctx().clone();
             let t = self.toast.as_mut().unwrap();
@@ -1056,6 +1068,16 @@ impl App {
                 "Click to mark it up or copy the text"
             };
             p.text(pos2(full.left() + 134.0, full.top() + 46.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.5), Color32::from_gray(170));
+            // "Show in folder" for a saved file (to upload or send it)
+            let mut folder_clicked = false;
+            if t.video.is_some() || t.path.is_some() {
+                let fr = p.text(pos2(full.left() + 134.0, full.top() + 70.0), Align2::LEFT_CENTER, "Show in folder", FontId::proportional(12.5), ACCENT);
+                let lr = ui.interact(fr.expand(4.0), ui.scope_id().with("folder"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if lr.hovered() {
+                    ui.painter().line_segment([pos2(fr.left(), fr.bottom() + 1.0), pos2(fr.right(), fr.bottom() + 1.0)], Stroke::new(1.0, ACCENT));
+                }
+                folder_clicked = lr.clicked();
+            }
             let close = Rect::from_center_size(pos2(full.right() - 16.0, full.top() + 16.0), vec2(20.0, 20.0));
             let cr = ui.interact(close, ui.scope_id().with("x"), Sense::click());
             let col = if cr.hovered() { Color32::WHITE } else { Color32::from_gray(150) };
@@ -1063,6 +1085,8 @@ impl App {
             p.line_segment([close.shrink(5.0).right_top(), close.shrink(5.0).left_bottom()], Stroke::new(1.5, col));
             if cr.clicked() {
                 action = 2;
+            } else if folder_clicked {
+                action = 3;
             } else if resp.clicked() {
                 action = 1;
             }
@@ -1085,6 +1109,11 @@ impl App {
             self.main_open = true;
         } else if action == 2 {
             self.toast = None;
+        } else if action == 3 {
+            let t = self.toast.take().unwrap();
+            if let Some(f) = t.video.or(t.path) {
+                system::show_in_folder(&f);
+            }
         }
     }
 }

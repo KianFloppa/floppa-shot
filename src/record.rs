@@ -69,6 +69,74 @@ pub fn start(area: PRect, path: PathBuf, fps: u32, sound: bool) -> Recorder {
     Recorder { stop, thread, started: Instant::now(), path }
 }
 
+/// Streaming linear resampler for 16-bit stereo (sound cards at 96/192 kHz -> 48 kHz for AAC).
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Resampler {
+    step: f64,
+    /// position of the next output sample; 0 = the last sample of the previous chunk, 1 = the first of this one
+    pos: f64,
+    prev: [i16; 2],
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Resampler {
+    fn new(from: u32, to: u32) -> Self {
+        Resampler { step: from as f64 / to as f64, pos: 1.0, prev: [0, 0] }
+    }
+    fn run(&mut self, input: &[i16]) -> Vec<i16> {
+        if self.step == 1.0 {
+            return input.to_vec();
+        }
+        let n = input.len() / 2;
+        let mut out = Vec::with_capacity((n as f64 / self.step) as usize * 2 + 4);
+        while self.pos <= n as f64 && n > 0 {
+            let k = self.pos.floor() as usize; // between sample k-1 and k (k-1 = -1 is the previous chunk's last)
+            let f = self.pos - k as f64;
+            for c in 0..2 {
+                let a = if k == 0 { self.prev[c] } else { input[(k - 1) * 2 + c] } as f64;
+                let b = if k >= n { a } else { input[k * 2 + c] as f64 };
+                out.push((a + (b - a) * f).round() as i16);
+            }
+            self.pos += self.step;
+        }
+        if n > 0 {
+            self.prev = [input[(n - 1) * 2], input[(n - 1) * 2 + 1]];
+            self.pos -= n as f64;
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Resampler;
+    #[test]
+    fn resample_96k_to_48k_keeps_length_and_shape() {
+        let mut r = Resampler::new(96_000, 48_000);
+        let mut total = 0;
+        let mut out = Vec::new();
+        for chunk in 0..50 {
+            // a slow ramp, cut into chunks of 960 frames
+            let input: Vec<i16> = (0..960).flat_map(|i| { let v = ((chunk * 960 + i) % 30000) as i16; [v, -v] }).collect();
+            let o = r.run(&input);
+            total += o.len() / 2;
+            out.extend(o);
+        }
+        assert!((total as i64 - 24_000).abs() <= 2, "{total}");
+        // still a smooth ramp: neighbours differ by about 2 (every other input sample)
+        for w in out.chunks(2).collect::<Vec<_>>().windows(2).take(10_000) {
+            let d = (w[1][0] as i32 - w[0][0] as i32).abs();
+            assert!(d <= 3 || d > 20000, "jump {d}");
+            assert_eq!(w[0][1], -w[0][0]);
+        }
+    }
+    #[test]
+    fn same_rate_is_untouched() {
+        let mut r = Resampler::new(48_000, 48_000);
+        assert_eq!(r.run(&[1, 2, 3, 4]), vec![1, 2, 3, 4]);
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -208,15 +276,14 @@ mod imp {
             writer.SetInputMediaType(vs, &vin, None).map_err(|x| format!("The video encoder didn't accept the picture: {}", e(x)))?;
 
             // sound: what the PC plays (loopback of the default output)
-            // AAC takes 44.1 or 48 kHz; other sound setups get a video without sound rather than no video
-            let audio = if sound { open_loopback().ok().filter(|a| a.rate == 44_100 || a.rate == 48_000) } else { None };
+            let audio = if sound { open_loopback().ok() } else { None };
             let mut audio_stream = None;
             if let Some(au) = &audio {
                 let aout = MFCreateMediaType().map_err(e)?;
                 aout.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).map_err(e)?;
                 aout.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC).map_err(e)?;
                 set_u32(&aout, &MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-                set_u32(&aout, &MF_MT_AUDIO_SAMPLES_PER_SECOND, au.rate)?;
+                set_u32(&aout, &MF_MT_AUDIO_SAMPLES_PER_SECOND, au.out_rate())?;
                 set_u32(&aout, &MF_MT_AUDIO_NUM_CHANNELS, 2)?;
                 set_u32(&aout, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?;
                 if let Ok(s) = writer.AddStream(&aout) {
@@ -224,10 +291,10 @@ mod imp {
                     ain.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).map_err(e)?;
                     ain.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM).map_err(e)?;
                     set_u32(&ain, &MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-                    set_u32(&ain, &MF_MT_AUDIO_SAMPLES_PER_SECOND, au.rate)?;
+                    set_u32(&ain, &MF_MT_AUDIO_SAMPLES_PER_SECOND, au.out_rate())?;
                     set_u32(&ain, &MF_MT_AUDIO_NUM_CHANNELS, 2)?;
                     set_u32(&ain, &MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
-                    set_u32(&ain, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, au.rate * 4)?;
+                    set_u32(&ain, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, au.out_rate() * 4)?;
                     if writer.SetInputMediaType(s, &ain, None).is_ok() {
                         audio_stream = Some(s);
                     }
@@ -323,6 +390,12 @@ mod imp {
                     break;
                 }
                 n += 1;
+                // a slow PC that can't keep up: jump to the frame that is due now, so the video doesn't run
+                // behind the sound and end up shorter than the time recorded
+                let due_now = t0.elapsed().as_nanos() as u64 * fps as u64 / 1_000_000_000;
+                if due_now > n + 1 {
+                    n = due_now;
+                }
             }
             audio_stop.store(true, Ordering::Relaxed);
             if let Some(t) = audio_thread {
@@ -462,6 +535,14 @@ mod imp {
     }
     unsafe impl Send for Loopback {}
 
+    impl Loopback {
+        /// AAC only takes 44.1 or 48 kHz. Sound cards set to 96 or 192 kHz get resampled to 48 kHz
+        /// (before, those PCs got videos without any sound).
+        fn out_rate(&self) -> u32 {
+            if self.rate == 44_100 || self.rate == 48_000 { self.rate } else { 48_000 }
+        }
+    }
+
     unsafe fn open_loopback() -> Result<Loopback, String> {
         unsafe {
             let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(e)?;
@@ -490,7 +571,10 @@ mod imp {
                 return;
             }
             let rate = au.rate as u64;
-            let mut written: u64 = 0; // sample frames written so far
+            let out_rate = au.out_rate() as u64;
+            let mut rs = super::Resampler::new(au.rate, au.out_rate());
+            let mut written: u64 = 0; // sound card frames handled so far
+            let mut written_out: u64 = 0; // frames written to the file
             let start_frame = (t0.elapsed().as_nanos() as u64 * rate) / 1_000_000_000;
             // silence up to now, so sound and picture start together
             let mut pcm: Vec<i16> = vec![0; (start_frame * 2) as usize];
@@ -538,13 +622,16 @@ mod imp {
                 }
                 if pcm.len() >= (rate / 10 * 2) as usize {
                     let frames = pcm.len() as u64 / 2;
-                    let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-                    let time = written * 10_000_000 / rate;
-                    let dur = frames * 10_000_000 / rate;
-                    if write_audio(&writer, stream, &bytes, time, dur).is_err() {
+                    let out = rs.run(&pcm);
+                    let out_frames = out.len() as u64 / 2;
+                    let bytes: Vec<u8> = out.iter().flat_map(|s| s.to_le_bytes()).collect();
+                    let time = written_out * 10_000_000 / out_rate;
+                    let dur = out_frames * 10_000_000 / out_rate;
+                    if out_frames > 0 && write_audio(&writer, stream, &bytes, time, dur).is_err() {
                         break;
                     }
                     written += frames;
+                    written_out += out_frames;
                     pcm.clear();
                 }
             }
