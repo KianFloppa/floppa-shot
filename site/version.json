@@ -1,13 +1,13 @@
 {
-  "version": "1.0.3",
-  "notes": "Fixed: Print Screen still opened Windows' own screen capture. Floppa Shot now switches Windows' Print Screen shortcut off by itself while its own Print Screen option is on, and the setting has a clearer name.",
+  "version": "1.0.4",
+  "notes": "Fixed: Print Screen and Win+Shift+S could still open Windows' own capture because Floppa Shot's key catcher didn't start on some PCs. It now starts properly, and Settings warns you if it ever isn't running.",
   "date": "2026-12-19",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "794e80afae99ca3132f78f966d577722f88d1968643a97dd2f9f0d85bd8e7069"
+    "sha256": "00b190564c53d711ed55eeb11e295cbfbd2c927f9cec73bd6608ef37402395e4"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "455d065bd5211e8211afd3fe019ec0c9e738f64aef40d2cd7e7ad2d0c57b2a04"
+    "sha256": "ffd1ae1277a40b129c009237ea0c6ff6f58bf456e5faa1fbe7782ad26ef847c6"
   }
 }
