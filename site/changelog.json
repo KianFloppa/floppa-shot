@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.0.3",
+  "date": "2026-12-19",
+  "notes": "Fixed: Print Screen still opened Windows' own screen capture. Floppa Shot now switches Windows' Print Screen shortcut off by itself while its own Print Screen option is on, and the setting has a clearer name."
+ },
+ {
   "version": "1.0.2",
   "date": "2026-12-19",
   "notes": "Settings has a Check now button for updates, like the other apps. Fixed a mistake in the history grid on the start screen."

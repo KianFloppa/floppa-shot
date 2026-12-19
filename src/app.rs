@@ -197,6 +197,12 @@ impl App {
         };
         app.load_history();
         #[cfg(windows)]
+        if app.settings.print_screen && app.status.windows_print_screen && args.selftest.is_none() {
+            // otherwise Windows grabs Print Screen before Floppa Shot sees it
+            let _ = system::set_windows_print_screen(false);
+            app.status = system::status();
+        }
+        #[cfg(windows)]
         if app.settings.keep_snipping_tool_removed && args.selftest.is_none() {
             std::thread::spawn(|| {
                 if system::snipping_tool_installed() {
@@ -1434,6 +1440,10 @@ impl App {
                         section(ui, "Keys");
                         if ui.checkbox(&mut self.settings.print_screen, "Print Screen takes a screenshot with Floppa Shot").changed() {
                             crate::hotkey::PRINT_SCREEN.store(self.settings.print_screen, std::sync::atomic::Ordering::Relaxed);
+                            if self.settings.print_screen {
+                                let _ = system::set_windows_print_screen(false);
+                                self.status = system::status();
+                            }
                         }
                         if ui.checkbox(&mut self.settings.win_shift_s, "Win+Shift+S takes a screenshot with Floppa Shot").changed() {
                             crate::hotkey::WIN_SHIFT_S.store(self.settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
@@ -1461,9 +1471,16 @@ impl App {
                             self.status = system::status();
                         }
                         let mut win_ps = st.windows_print_screen;
-                        if ui.checkbox(&mut win_ps, "3. Windows' own Print Screen shortcut (switch off, so only Floppa Shot reacts)").changed() {
+                        if ui
+                            .checkbox(&mut win_ps, "3. Also let Windows' own screen capture use Print Screen (leave this off)")
+                            .on_hover_text("When this is on, Windows opens its built-in screen capture on Print Screen before Floppa Shot can. Floppa Shot switches it off while its own Print Screen option is on.")
+                            .changed()
+                        {
                             if let Err(e) = system::set_windows_print_screen(win_ps) {
                                 self.flash(e);
+                            }
+                            if win_ps && self.settings.print_screen {
+                                self.flash("Print Screen now opens Windows' capture again, not Floppa Shot.".into());
                             }
                             self.status = system::status();
                         }

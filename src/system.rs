@@ -98,7 +98,15 @@ mod win {
     pub fn set_windows_print_screen(on: bool) -> Result<(), String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let (k, _) = hkcu.create_subkey(r"Control Panel\Keyboard").map_err(|e| e.to_string())?;
-        k.set_value("PrintScreenKeyForSnippingEnabled", &(on as u32)).map_err(|e| e.to_string())
+        k.set_value("PrintScreenKeyForSnippingEnabled", &(on as u32)).map_err(|e| e.to_string())?;
+        // tell Windows (and Explorer) right away, like the Settings app does
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::*;
+            let area: Vec<u16> = "Control Panel\\Keyboard".encode_utf16().chain(std::iter::once(0)).collect();
+            let mut res = 0usize;
+            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, area.as_ptr() as isize, SMTO_ABORTIFHUNG, 2000, &mut res);
+        }
+        Ok(())
     }
 
     pub fn install() -> Result<(), String> {
