@@ -49,6 +49,17 @@ fn main() {
                 return;
             }
             #[cfg(windows)]
+            "--watchtest" => {
+                // waits for a freshly started ScreenClippingHost.exe, closes it, reports success
+                hotkey::start_watch(|| {
+                    let _ = std::fs::write("watchtest.txt", "ok");
+                    std::process::exit(0);
+                });
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                let _ = std::fs::write("watchtest.txt", "failed");
+                std::process::exit(1);
+            }
+            #[cfg(windows)]
             "--hooktest" => {
                 let ok = hotkey::selftest();
                 let _ = std::fs::write("hooktest.txt", if ok { "ok" } else { "failed" });

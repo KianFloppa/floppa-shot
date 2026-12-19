@@ -141,3 +141,78 @@ pub fn selftest() -> bool {
     eprintln!("hooktest: Print Screen was not caught");
     false
 }
+
+/// Whether Windows' own capture screen is closed and replaced by Floppa Shot's when it opens.
+pub static REPLACE_WINDOWS_CAPTURE: AtomicBool = AtomicBool::new(true);
+
+/// Windows may open its built-in capture screen (ScreenClippingHost.exe) itself, before any app sees the key.
+/// This watches for a freshly started one, closes it and calls `on_open` instead (Floppa Shot's capture).
+pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+    use windows_sys::Win32::System::Threading::*;
+    std::thread::Builder::new()
+        .name("capture-watch".into())
+        .spawn(move || {
+            let mut handled: Vec<u32> = Vec::new();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if !REPLACE_WINDOWS_CAPTURE.load(Ordering::Relaxed) || !(PRINT_SCREEN.load(Ordering::Relaxed) || WIN_SHIFT_S.load(Ordering::Relaxed)) {
+                    continue;
+                }
+                unsafe {
+                    let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                    if snap == INVALID_HANDLE_VALUE {
+                        continue;
+                    }
+                    let mut e: PROCESSENTRY32W = std::mem::zeroed();
+                    e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+                    let mut found = Vec::new();
+                    if Process32FirstW(snap, &mut e) != 0 {
+                        loop {
+                            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                            let name = String::from_utf16_lossy(&e.szExeFile[..n]).to_ascii_lowercase();
+                            if name == "screenclippinghost.exe" {
+                                found.push(e.th32ProcessID);
+                            }
+                            if Process32NextW(snap, &mut e) == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    CloseHandle(snap);
+                    handled.retain(|p| found.contains(p));
+                    for pid in found {
+                        if handled.contains(&pid) {
+                            continue;
+                        }
+                        handled.push(pid);
+                        let h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                        if h.is_null() {
+                            continue;
+                        }
+                        // only one that just opened (it can also sit in the background after use)
+                        let (mut c, mut x, mut k, mut u): (FILETIME, FILETIME, FILETIME, FILETIME) = std::mem::zeroed();
+                        let mut fresh = false;
+                        if GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u) != 0 {
+                            let mut now: FILETIME = std::mem::zeroed();
+                            windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut now);
+                            let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+                            fresh = t(now).saturating_sub(t(c)) < 30_000_000; // 3 seconds
+                        }
+                        if fresh {
+                            TerminateProcess(h, 0);
+                            seen();
+                            CloseHandle(h);
+                            // let its dimmed screen disappear before Floppa Shot takes the picture
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                            on_open();
+                        } else {
+                            CloseHandle(h);
+                        }
+                    }
+                }
+            }
+        })
+        .ok();
+}

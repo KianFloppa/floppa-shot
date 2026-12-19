@@ -116,7 +116,10 @@ mod win {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let base = r"Software\Classes\ms-screenclip";
         if !on {
-            let _ = hkcu.delete_subkey_all(base);
+            // only remove it if Floppa Shot made it
+            if hkcu.open_subkey(base).and_then(|k| k.get_value::<String, _>("FloppaShot")).is_ok() {
+                let _ = hkcu.delete_subkey_all(base);
+            }
             return Ok(());
         }
         let exe = target_exe();
@@ -165,9 +168,6 @@ mod win {
         powershell(&script)?;
         if status().autostart {
             set_autostart(true)?; // point it at the installed copy
-        }
-        if RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Classes\ms-screenclip").and_then(|k| k.get_value::<String, _>("FloppaShot")).is_ok() {
-            set_screenclip_handler(true)?; // point it at the installed copy
         }
         Ok(())
     }

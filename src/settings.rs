@@ -29,6 +29,8 @@ pub struct Settings {
     pub start_with_windows: bool,
     /// remove the Snipping Tool again whenever Windows puts it back
     pub keep_snipping_tool_removed: bool,
+    /// close Windows' own capture screen if it opens and use Floppa Shot instead
+    pub replace_windows_capture: bool,
     pub check_updates: bool,
     pub last_update_check: i64,
     pub skipped_version: String,
@@ -49,6 +51,7 @@ impl Default for Settings {
             win_shift_s: true,
             start_with_windows: true,
             keep_snipping_tool_removed: false,
+            replace_windows_capture: true,
             check_updates: true,
             last_update_check: 0,
             skipped_version: String::new(),

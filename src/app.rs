@@ -162,6 +162,11 @@ impl App {
             crate::hotkey::WIN_SHIFT_S.store(settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
             let (inbox2, ctx2) = (inbox.clone(), ctx.clone());
             crate::hotkey::start(move || capture_now(&inbox2, &ctx2));
+            crate::hotkey::REPLACE_WINDOWS_CAPTURE.store(settings.replace_windows_capture, std::sync::atomic::Ordering::Relaxed);
+            let (inbox3, ctx3) = (inbox.clone(), ctx.clone());
+            if args.selftest.is_none() {
+                crate::hotkey::start_watch(move || capture_now(&inbox3, &ctx3));
+            }
             make_tray(&inbox, &ctx)
         };
 
@@ -196,9 +201,10 @@ impl App {
             _tray: tray,
         };
         app.load_history();
+        // an earlier test version registered Windows' capture link; Windows ignores that, so it's removed
         #[cfg(windows)]
         if args.selftest.is_none() {
-            let _ = system::set_screenclip_handler(app.settings.print_screen || app.settings.win_shift_s);
+            let _ = system::set_screenclip_handler(false);
         }
         #[cfg(windows)]
         if app.settings.print_screen && app.status.windows_print_screen && args.selftest.is_none() {
@@ -1448,11 +1454,16 @@ impl App {
                                 let _ = system::set_windows_print_screen(false);
                                 self.status = system::status();
                             }
-                            let _ = system::set_screenclip_handler(self.settings.print_screen || self.settings.win_shift_s);
                         }
                         if ui.checkbox(&mut self.settings.win_shift_s, "Win+Shift+S takes a screenshot with Floppa Shot").changed() {
                             crate::hotkey::WIN_SHIFT_S.store(self.settings.win_shift_s, std::sync::atomic::Ordering::Relaxed);
-                            let _ = system::set_screenclip_handler(self.settings.print_screen || self.settings.win_shift_s);
+                        }
+                        if ui
+                            .checkbox(&mut self.settings.replace_windows_capture, "If Windows opens its own screen capture anyway, close it and use Floppa Shot")
+                            .on_hover_text("Some Windows versions open their capture screen before any app sees the key. Floppa Shot then closes it right away and opens its own.")
+                            .changed()
+                        {
+                            crate::hotkey::REPLACE_WINDOWS_CAPTURE.store(self.settings.replace_windows_capture, std::sync::atomic::Ordering::Relaxed);
                         }
                         let seen = crate::hotkey::LAST_SEEN.load(std::sync::atomic::Ordering::Relaxed);
                         let seen_text = if seen == 0 {
