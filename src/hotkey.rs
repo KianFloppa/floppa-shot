@@ -42,7 +42,12 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             VK_SNAPSHOT if !injected && PRINT_SCREEN.load(Ordering::Relaxed) && !WIN_DOWN.load(Ordering::Relaxed) => {
                 if down {
                     seen();
-                    fire();
+                    // a held key repeats: only the first press counts
+                    if !PS_HELD.swap(true, Ordering::Relaxed) {
+                        fire();
+                    }
+                } else {
+                    PS_HELD.store(false, Ordering::Relaxed);
                 }
                 return 1;
             }
@@ -50,7 +55,11 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if down {
                     seen();
                     TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
-                    fire();
+                    if !S_HELD.swap(true, Ordering::Relaxed) {
+                        fire();
+                    }
+                } else {
+                    S_HELD.store(false, Ordering::Relaxed);
                 }
                 return 1;
             }
@@ -65,7 +74,30 @@ fn seen() {
     LAST_SEEN.store(now, Ordering::Relaxed);
 }
 
+static PS_HELD: AtomicBool = AtomicBool::new(false);
+static S_HELD: AtomicBool = AtomicBool::new(false);
+static LAST_FIRE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// One screenshot per press: ignores key repeat and a second trigger right after the first
+/// (holding the keys, or Windows' capture screen opening as well).
+fn should_fire() -> bool {
+    let now = now_ms();
+    let last = LAST_FIRE_MS.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < 2000 {
+        return false;
+    }
+    LAST_FIRE_MS.store(now, Ordering::Relaxed);
+    true
+}
+
 fn fire() {
+    if !should_fire() {
+        return;
+    }
     // never block the hook: Windows drops slow hooks
     std::thread::spawn(|| {
         if let Some(cb) = CALLBACK.get() {
@@ -206,7 +238,9 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                             CloseHandle(h);
                             // let its dimmed screen disappear before Floppa Shot takes the picture
                             std::thread::sleep(std::time::Duration::from_millis(250));
-                            on_open();
+                            if should_fire() {
+                                on_open();
+                            }
                         } else {
                             CloseHandle(h);
                         }

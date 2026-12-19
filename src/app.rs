@@ -866,7 +866,10 @@ impl App {
                 ctx.request_repaint();
             }
             if t.thumb.is_none() {
-                let th = image::imageops::thumbnail(&*t.img, 240, 140);
+                // keep the picture's shape
+                let (w0, h0) = (t.img.width().max(1) as f32, t.img.height().max(1) as f32);
+                let k = (240.0 / w0).min(140.0 / h0).min(1.0);
+                let th = image::imageops::thumbnail(&*t.img, ((w0 * k) as u32).max(1), ((h0 * k) as u32).max(1));
                 t.thumb = Some(tex_from(&ctx, "toast", &th));
             }
             let full = ui.max_rect();
@@ -878,7 +881,8 @@ impl App {
             let ir = fit(Rect::from_min_size(full.min + vec2(10.0, 10.0), vec2(110.0, h - 20.0)), tex.resolution_vec2().into(), 0.5);
             p.image(tex.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             p.text(pos2(full.left() + 134.0, full.top() + 22.0), Align2::LEFT_CENTER, &t.text, FontId::proportional(15.0), Color32::WHITE);
-            p.text(pos2(full.left() + 134.0, full.top() + 46.0), Align2::LEFT_CENTER, "Click to mark it up or copy the text", FontId::proportional(12.5), Color32::from_gray(170));
+            let sub = if t.path.is_none() && t.text.starts_with("Still here") { "Floppa Shot keeps running in the tray" } else { "Click to mark it up or copy the text" };
+            p.text(pos2(full.left() + 134.0, full.top() + 46.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.5), Color32::from_gray(170));
             let close = Rect::from_center_size(pos2(full.right() - 16.0, full.top() + 16.0), vec2(20.0, 20.0));
             let cr = ui.interact(close, ui.scope_id().with("x"), Sense::click());
             let col = if cr.hovered() { Color32::WHITE } else { Color32::from_gray(150) };

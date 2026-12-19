@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.0.6",
+  "date": "2026-12-19",
+  "notes": "Fixed: holding the keys a little longer, or Windows' capture screen opening as well, could take a second screenshot. Now it's one screenshot per press. The picture in the small popup is no longer stretched."
+ },
+ {
   "version": "1.0.5",
   "date": "2026-12-19",
   "notes": "Fixed: Print Screen and Win+Shift+S kept opening Windows' own screen capture on some PCs, because Windows takes those keys before any app can. Floppa Shot now closes Windows' capture screen the moment it opens and shows its own instead. Settings also shows when Floppa Shot last saw the key."

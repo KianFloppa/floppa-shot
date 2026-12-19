@@ -184,6 +184,15 @@ def home():
 <a class="fact" href="/replace-snipping-tool/"><b>Replaces the Snipping Tool</b><span>Takes over the keys, starts with Windows, and can remove the Snipping Tool app. One click to undo.</span></a>
 </div></div>
 <div class="wrap narrow prose">
+<h2>Why switch</h2>
+<ul class="ticks">
+<li><b>About 100 times smaller</b><span>One {SIZE} file. The Snipping Tool's app package has been measured at around 530 MB, so replacing it frees about half a gigabyte.</span></li>
+<li><b>Ready the moment you press the key</b><span>It waits in the tray, so the screen freezes instantly, with no Store app to start first.</span></li>
+<li><b>Quiet while you play</b><span>While it waits it does nothing at all: no animations, no timers, no background work. During a game, a screenshot opens a small native window instead of a big app.</span></li>
+<li><b>Blur that really hides</b><span>Turns passwords and names into solid blocks. The Snipping Tool has nothing like it.</span></li>
+<li><b>Stays out of the way</b><span>No account, no ads, no Store updates, and the Snipping Tool can be removed so Windows doesn't bring it back.</span></li>
+<li><b>Also on Linux</b><span>The same app on Windows 10, Windows 11 and Linux, open source.</span></li>
+</ul>
 <h2>Floppa Shot and the Snipping Tool</h2>
 <p>The Windows 11 Snipping Tool does a lot, but it's a Store app that starts slowly and keeps growing. Floppa Shot does the everyday parts quickly and leaves the rest out.</p>
 {compare_table()}
