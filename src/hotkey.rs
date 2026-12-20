@@ -21,8 +21,6 @@ pub static ALLOW_INJECTED: AtomicBool = AtomicBool::new(false);
 pub static LAST_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// whether the hook is in place
 pub static RUNNING: AtomicBool = AtomicBool::new(false);
-static WIN_DOWN: AtomicBool = AtomicBool::new(false);
-static SHIFT_DOWN: AtomicBool = AtomicBool::new(false);
 static TOOK_WIN_COMBO: AtomicBool = AtomicBool::new(false);
 static CALLBACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 static REC_CALLBACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -36,14 +34,15 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let vk = k.vkCode as u16;
         match vk {
             VK_LWIN | VK_RWIN => {
-                WIN_DOWN.store(down, Ordering::Relaxed);
-                if !down && TOOK_WIN_COMBO.swap(false, Ordering::Relaxed) {
+                if down {
+                    arm_watch();
+                } else if TOOK_WIN_COMBO.swap(false, Ordering::Relaxed) {
                     // an unused key in between, so releasing Win doesn't open Start
                     unsafe { tap(0xE8) };
                 }
             }
-            VK_SHIFT | VK_LSHIFT | VK_RSHIFT => SHIFT_DOWN.store(down, Ordering::Relaxed),
-            VK_SNAPSHOT if !injected && PRINT_SCREEN.load(Ordering::Relaxed) && !WIN_DOWN.load(Ordering::Relaxed) => {
+            VK_SNAPSHOT if !injected && PRINT_SCREEN.load(Ordering::Relaxed) && !win_held() => {
+                arm_watch();
                 if down {
                     seen();
                     // a held key repeats: only the first press counts
@@ -55,7 +54,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 return 1;
             }
-            0x53 /* S */ if !injected && WIN_SHIFT_S.load(Ordering::Relaxed) && WIN_DOWN.load(Ordering::Relaxed) && SHIFT_DOWN.load(Ordering::Relaxed) => {
+            0x53 /* S */ if !injected && WIN_SHIFT_S.load(Ordering::Relaxed) && win_shift_held() => {
                 if down {
                     seen();
                     TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
@@ -67,7 +66,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 return 1;
             }
-            0x52 /* R */ if !injected && WIN_SHIFT_R.load(Ordering::Relaxed) && WIN_DOWN.load(Ordering::Relaxed) && SHIFT_DOWN.load(Ordering::Relaxed) => {
+            0x52 /* R */ if !injected && WIN_SHIFT_R.load(Ordering::Relaxed) && win_shift_held() => {
                 if down {
                     seen();
                     TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
@@ -88,6 +87,24 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+}
+
+/// Whether a key is physically held right now. Asked fresh every time instead of remembered: Windows doesn't
+/// always tell the hook when Win is let go (after Win+L, or over an admin window or a game), and a remembered
+/// "Win is down" made plain Shift+S open Floppa Shot.
+#[inline]
+fn held(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+#[inline]
+fn win_held() -> bool {
+    held(VK_LWIN) || held(VK_RWIN)
+}
+
+#[inline]
+fn win_shift_held() -> bool {
+    held(VK_SHIFT) && win_held()
 }
 
 fn seen() {
@@ -188,20 +205,69 @@ pub fn selftest() -> bool {
         eprintln!("hooktest: the hook didn't start");
         return false;
     }
-    unsafe { tap(VK_SNAPSHOT) };
-    for _ in 0..40 {
-        if HITS.load(Ordering::Relaxed) > 0 {
-            println!("hooktest: Print Screen was caught");
-            return true;
+    let wait_hits = |n: usize| {
+        for _ in 0..40 {
+            if HITS.load(Ordering::Relaxed) >= n {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        false
+    };
+    let pause = || {
+        // past the one-shot-per-2-seconds guard
+        LAST_FIRE_MS.store(0, Ordering::Relaxed);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    unsafe { tap(VK_SNAPSHOT) };
+    if !wait_hits(1) {
+        eprintln!("hooktest: Print Screen was not caught");
+        return false;
     }
-    eprintln!("hooktest: Print Screen was not caught");
-    false
+    println!("hooktest: Print Screen was caught");
+    // the old bug: Win counted as held after its release was missed, so Shift+S alone opened Floppa Shot
+    pause();
+    unsafe { press(&[(VK_SHIFT, true), (0x53, true), (0x53, false), (VK_SHIFT, false)]) };
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    if HITS.load(Ordering::Relaxed) != 1 {
+        eprintln!("hooktest: Shift+S without Win opened Floppa Shot");
+        return false;
+    }
+    println!("hooktest: Shift+S alone is ignored");
+    pause();
+    unsafe { press(&[(VK_LWIN, true), (VK_SHIFT, true), (0x53, true), (0x53, false), (VK_SHIFT, false), (VK_LWIN, false)]) };
+    if !wait_hits(2) {
+        eprintln!("hooktest: Win+Shift+S was not caught");
+        return false;
+    }
+    println!("hooktest: Win+Shift+S was caught");
+    true
+}
+
+unsafe fn press(keys: &[(u16, bool)]) {
+    for &(vk, down) in keys {
+        let mut i: INPUT = unsafe { std::mem::zeroed() };
+        i.r#type = INPUT_KEYBOARD;
+        i.Anonymous.ki = KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if down { 0 } else { KEYEVENTF_KEYUP }, time: 0, dwExtraInfo: 0 };
+        unsafe { SendInput(1, &i, std::mem::size_of::<INPUT>() as i32) };
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
 }
 
 /// Whether Windows' own capture screen is closed and replaced by Floppa Shot's when it opens.
 pub static REPLACE_WINDOWS_CAPTURE: AtomicBool = AtomicBool::new(true);
+
+/// The watcher only looks for Windows' capture screen for a few seconds after a key that can open it
+/// (Win or Print Screen); the rest of the time it sleeps and costs nothing.
+static WATCH_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WATCH_THREAD: OnceLock<std::thread::Thread> = OnceLock::new();
+
+fn arm_watch() {
+    WATCH_UNTIL_MS.store(now_ms() + 3000, Ordering::Relaxed);
+    if let Some(t) = WATCH_THREAD.get() {
+        t.unpark();
+    }
+}
 
 /// Windows may open its built-in capture screen (ScreenClippingHost.exe) itself, before any app sees the key.
 /// This watches for a freshly started one, closes it and calls `on_open` instead (Floppa Shot's capture).
@@ -212,9 +278,19 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
     std::thread::Builder::new()
         .name("capture-watch".into())
         .spawn(move || {
+            let _ = WATCH_THREAD.set(std::thread::current());
             let mut handled: Vec<u32> = Vec::new();
             loop {
-                std::thread::sleep(std::time::Duration::from_millis(250));
+                if now_ms() < WATCH_UNTIL_MS.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                } else if RUNNING.load(Ordering::Relaxed) {
+                    // asleep until the hook sees Win or Print Screen
+                    std::thread::park();
+                    continue;
+                } else {
+                    // no hook (it couldn't start): fall back to a slow check
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                }
                 if !REPLACE_WINDOWS_CAPTURE.load(Ordering::Relaxed) || !(PRINT_SCREEN.load(Ordering::Relaxed) || WIN_SHIFT_S.load(Ordering::Relaxed) || WIN_SHIFT_R.load(Ordering::Relaxed)) {
                     continue;
                 }
