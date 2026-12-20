@@ -7,6 +7,7 @@
 
 mod app;
 mod capture;
+mod diag;
 mod editor;
 mod fonts;
 #[cfg(windows)]

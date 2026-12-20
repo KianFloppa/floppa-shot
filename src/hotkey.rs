@@ -32,6 +32,10 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let injected = k.flags & LLKHF_INJECTED != 0 && !ALLOW_INJECTED.load(Ordering::Relaxed);
         let down = wp as u32 == WM_KEYDOWN || wp as u32 == WM_SYSKEYDOWN;
         let vk = k.vkCode as u16;
+        if matches!(vk, VK_LWIN | VK_RWIN | VK_SNAPSHOT | 0x53 | 0x52) && !(k.flags & LLKHF_INJECTED != 0 && vk == 0xE8) {
+            let line = format!("key {} {} injected={} winHeld={} shiftHeld={}", key_name(vk), if down { "down" } else { "up" }, k.flags & LLKHF_INJECTED != 0, WIN_AT.load(Ordering::Relaxed) != 0, SHIFT_AT.load(Ordering::Relaxed) != 0);
+            std::thread::spawn(move || crate::diag::log(line));
+        }
         match vk {
             VK_LWIN | VK_RWIN => {
                 if down {
@@ -174,8 +178,19 @@ fn should_fire() -> bool {
     now_ms().saturating_sub(HOOK_FIRE_MS.load(Ordering::Relaxed)) >= 1500
 }
 
+fn key_name(vk: u16) -> &'static str {
+    match vk {
+        VK_LWIN | VK_RWIN => "Win",
+        VK_SNAPSHOT => "PrintScreen",
+        0x53 => "S",
+        0x52 => "R",
+        _ => "?",
+    }
+}
+
 fn fire() {
     HOOK_FIRE_MS.store(now_ms(), Ordering::Relaxed);
+    std::thread::spawn(|| crate::diag::log("hook: taken, opening capture"));
     // never block the hook: Windows drops slow hooks
     std::thread::spawn(|| {
         if let Some(cb) = CALLBACK.get() {
@@ -436,6 +451,7 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                             let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
                             fresh = t(now).saturating_sub(t(c)) < 30_000_000; // 3 seconds
                         }
+                        crate::diag::log(format!("watcher: Windows' capture screen found (pid {pid}, fresh={fresh})"));
                         if fresh {
                             TerminateProcess(h, 0);
                             seen();
@@ -443,7 +459,10 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                             // let its dimmed screen disappear before Floppa Shot takes the picture
                             std::thread::sleep(std::time::Duration::from_millis(250));
                             if should_fire() {
+                                crate::diag::log("watcher: closed it, opening capture");
                                 on_open();
+                            } else {
+                                crate::diag::log("watcher: closed it (the hook already handled this press)");
                             }
                         } else {
                             CloseHandle(h);

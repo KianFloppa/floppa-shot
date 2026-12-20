@@ -182,10 +182,12 @@ fn capture_now(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context) {
         push(inbox, ctx, r);
         return;
     }
+    let t = Instant::now();
     let r = match capture::grab() {
         Ok(s) => Req::Shot(Arc::new(s)),
         Err(e) => Req::Failed(e),
     };
+    crate::diag::log(format!("capture: picture taken in {} ms ({})", t.elapsed().as_millis(), if matches!(r, Req::Shot(_)) { "ok" } else { "failed" }));
     push(inbox, ctx, r);
 }
 
@@ -458,6 +460,7 @@ impl App {
             match r {
                 Req::Capture => self.start_capture(ctx),
                 Req::Shot(s) => {
+                    crate::diag::log(format!("app: picture arrived; capture screen already open={} popup={} main window={}", self.overlay.is_some(), self.toast.is_some(), self.main_open));
                     self.waiting = false;
                     let record = std::mem::take(&mut self.record_next);
                     if self.overlay.is_none() {
@@ -756,6 +759,7 @@ impl App {
         });
         if let Some(r) = done {
             let ov = self.overlay.take().unwrap();
+            crate::diag::log(format!("app: capture screen {} closed ({})", ov.n, if r.is_some() { "area picked" } else { "cancelled" }));
             let monitor = ov.shot.monitor;
             if self.all_pending {
                 self.all_pending = false;
@@ -803,6 +807,9 @@ impl App {
             #[cfg(windows)]
             {
                 ov.placed = place_window(title, ov.shot.monitor, true, true);
+                if ov.placed || ov.frames % 60 == 0 {
+                    crate::diag::log(format!("app: capture screen {} shown={} after {} ms", ov.n, ov.placed, ov.opened.elapsed().as_millis()));
+                }
             }
             #[cfg(not(windows))]
             {
