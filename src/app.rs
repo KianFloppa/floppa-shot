@@ -66,6 +66,9 @@ enum RecState {
 static ALL_SCREENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct Overlay {
+    /// this capture's own number: its window gets its own name, so a capture opened right after the last one
+    /// never mixes up its window with the old one that is still closing
+    n: u64,
     shot: Arc<Shot>,
     tex: Option<egui::TextureHandle>,
     mode: Mode,
@@ -135,6 +138,10 @@ pub struct App {
     status: system::Status,
     background: bool,
     selftest: Option<PathBuf>,
+    /// screenshots the selftest still takes, back to back
+    selftest_left: u32,
+    overlay_seq: u64,
+    egui_ctx: egui::Context,
     selftest_started: Instant,
     upd: Option<update::Info>,
     upd_rx: Option<Receiver<Result<update::Info, String>>>,
@@ -246,6 +253,9 @@ impl App {
             status: system::status(),
             background: args.background,
             selftest: args.selftest.clone(),
+            selftest_left: 3,
+            overlay_seq: 0,
+            egui_ctx: ctx.clone(),
             selftest_started: Instant::now(),
             upd: None,
             upd_rx: None,
@@ -362,9 +372,18 @@ impl App {
     /// A screenshot was cut: copy it, save it, then show the popup or the editor.
     fn deliver(&mut self, img: RgbaImage, monitor: PRect) {
         if let Some(p) = self.selftest.clone() {
-            let _ = img.save(&p);
-            println!("selftest: saved {}x{} to {}", img.width(), img.height(), p.display());
-            std::process::exit(0);
+            self.selftest_left = self.selftest_left.saturating_sub(1);
+            println!("selftest: screenshot {} done", 3 - self.selftest_left);
+            if self.selftest_left == 0 {
+                let _ = img.save(&p);
+                println!("selftest: saved {}x{} to {}", img.width(), img.height(), p.display());
+                std::process::exit(0);
+            }
+            // the next one right away, like pressing the key again straight after
+            self.waiting = true;
+            let (inbox, ctx2) = (self.inbox.clone(), self.egui_ctx.clone());
+            std::thread::spawn(move || capture_now(&inbox, &ctx2));
+            return;
         }
         let copied = self.settings.copy_to_clipboard && self.copy_image(&img);
         let mut path = None;
@@ -428,7 +447,8 @@ impl App {
                         if record && matches!(mode, Mode::Freehand | Mode::AllScreens) || !record && mode == Mode::AllScreens {
                             mode = Mode::Rectangle;
                         }
-                        self.overlay = Some(Overlay { shot: s, tex: None, mode, drag: None, path: Vec::new(), placed: false, opened: Instant::now(), frames: 0, record, picked: None });
+                        self.overlay_seq += 1;
+                        self.overlay = Some(Overlay { n: self.overlay_seq, shot: s, tex: None, mode, drag: None, path: Vec::new(), placed: false, opened: Instant::now(), frames: 0, record, picked: None });
                     }
                 }
                 Req::AllShot(img) => {
@@ -688,11 +708,13 @@ impl App {
     fn overlay_viewport(&mut self, ctx: &egui::Context) {
         let ov = self.overlay.as_ref().unwrap();
         let m = ov.shot.monitor;
+        let title = format!("{OVERLAY_TITLE} {}", ov.n);
+        let n = ov.n;
         let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
         // windows start hidden and appear once their first picture is drawn (no white flash)
         let vb = ViewportBuilder::default()
             .with_visible(false)
-            .with_title(OVERLAY_TITLE)
+            .with_title(title.clone())
             .with_decorations(false)
             .with_always_on_top()
             .with_taskbar(false)
@@ -700,10 +722,10 @@ impl App {
             .with_position([m.x as f32 / ppp, m.y as f32 / ppp])
             .with_inner_size([m.w as f32 / ppp, m.h as f32 / ppp]);
         let mut done: Option<Option<RgbaImage>> = None;
-        let id = ViewportId::from_hash_of("floppa-shot-overlay");
+        let id = ViewportId::from_hash_of(("floppa-shot-overlay", n));
         ctx.show_viewport_immediate(id, vb, |ui, _class| {
             let ctx = ui.ctx().clone();
-            done = self.overlay_ui(ui, &ctx);
+            done = self.overlay_ui(ui, &ctx, &title);
         });
         if let Some(r) = done {
             let ov = self.overlay.take().unwrap();
@@ -746,14 +768,14 @@ impl App {
     }
 
     /// Returns Some(Some(picture)) when an area was picked, Some(None) when cancelled.
-    fn overlay_ui(&mut self, root: &mut Ui, ctx: &egui::Context) -> Option<Option<RgbaImage>> {
+    fn overlay_ui(&mut self, root: &mut Ui, ctx: &egui::Context, title: &str) -> Option<Option<RgbaImage>> {
         let ov = self.overlay.as_mut().unwrap();
         ov.frames += 1;
         if ov.frames >= 2 && !ov.placed {
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             #[cfg(windows)]
             {
-                ov.placed = place_window(OVERLAY_TITLE, ov.shot.monitor, true, true);
+                ov.placed = place_window(title, ov.shot.monitor, true, true);
             }
             #[cfg(not(windows))]
             {
@@ -784,7 +806,8 @@ impl App {
             return Some(None);
         }
         // a selftest picks a fixed area as soon as the overlay is up
-        if self.selftest.is_some() && ov.opened.elapsed() > Duration::from_millis(800) {
+        // (only once its own window is really on screen, so a capture screen that never shows fails the test)
+        if self.selftest.is_some() && ov.placed && ov.frames >= 4 && ov.opened.elapsed() > Duration::from_millis(300) {
             return Some(capture::crop(&ov.shot.img, PRect { x: 10, y: 10, w: 200, h: 120 }));
         }
 
