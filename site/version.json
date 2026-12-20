@@ -1,13 +1,13 @@
 {
-  "version": "1.1.4",
-  "notes": "Fixed: pressing Win+Shift+S or Print Screen again right after a screenshot was ignored for about a second. Now every press works, however fast you press again.",
+  "version": "1.1.5",
+  "notes": "Fixed: taking a second screenshot right after the first often showed nothing. The new capture screen got mixed up with the old one that was still closing. Now every capture screen opens, however fast you go.",
   "date": "2026-12-20",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "343b0369fa5fc0c53fae995639b3777498124d8b9da5a27a1a3a382708c9d6b4"
+    "sha256": "2d0ff46b02d165fe74d5cc35dd940e8825c8e0a30118000e806983b3d2a5f5d6"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "e549e9b7b1292447e8f1638842c58c0e8034ca07e891ad2e98de540d807a9f1f"
+    "sha256": "2bd25019dc5c626de8241307e229dc21a4b313401cba3c9f6cf379efc9a2921d"
   }
 }
