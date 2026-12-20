@@ -40,6 +40,8 @@ enum Req {
     Record,
     /// all screens in one picture
     AllShot(Arc<RgbaImage>),
+    /// tray menu: Check For Updates (opens Settings, where the answer shows)
+    CheckUpdates,
 }
 
 /// A screen recording: picked area, then Start, a short countdown, recording, saving.
@@ -433,6 +435,23 @@ impl App {
 
 // small extra state that doesn't need its own struct
 impl App {
+    /// "Check now" in Settings and Check For Updates in the tray menu: the answer shows in Settings.
+    fn check_updates_now(&mut self, ctx: &egui::Context) {
+        if self.upd_rx.is_some() {
+            return;
+        }
+        self.upd_manual = true;
+        self.upd_message = None;
+        self.settings.last_update_check = chrono::Utc::now().timestamp();
+        let (tx, rx) = channel();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(update::check());
+            ctx2.request_repaint();
+        });
+        self.upd_rx = Some(rx);
+    }
+
     fn take_requests(&mut self, ctx: &egui::Context) {
         let reqs: Vec<Req> = self.inbox.lock().unwrap().drain(..).collect();
         for r in reqs {
@@ -502,6 +521,12 @@ impl App {
                 }
                 Req::Open(p) => self.open_file(&p),
                 Req::Quit => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
+                Req::CheckUpdates => {
+                    self.main_open = true;
+                    self.page = Page::Settings;
+                    ctx.send_viewport_cmd_to(main_id(), ViewportCommand::Focus);
+                    self.check_updates_now(ctx);
+                }
             }
         }
     }
@@ -517,41 +542,43 @@ fn new_editor(img: RgbaImage, path: Option<PathBuf>) -> EditorView {
 
 #[cfg(windows)]
 fn make_tray(inbox: &Arc<Mutex<Vec<Req>>>, ctx: &egui::Context) -> Option<tray_icon::TrayIcon> {
-    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use crate::traymenu::Item;
     use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let img = image::load_from_memory(crate::ICON_PNG).ok()?.to_rgba8();
     let small = image::imageops::resize(&img, 32, 32, image::imageops::FilterType::Lanczos3);
     let icon = tray_icon::Icon::from_rgba(small.into_raw(), 32, 32).ok()?;
-    let menu = Menu::new();
-    let shot = MenuItem::new("New screenshot   (Print Screen)", true, None);
-    let rec = MenuItem::new("New screen recording   (Win+Shift+R)", true, None);
-    let open = MenuItem::new("Open Floppa Shot", true, None);
-    let quit = MenuItem::new("Quit", true, None);
-    let _ = menu.append_items(&[&shot, &rec, &open, &PredefinedMenuItem::separator(), &quit]);
-    let (sid, rid, oid, qid) = (shot.id().clone(), rec.id().clone(), open.id().clone(), quit.id().clone());
-    {
-        let (inbox, ctx) = (inbox.clone(), ctx.clone());
-        MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
-            if e.id == sid {
-                push(&inbox, &ctx, Req::Capture);
-            } else if e.id == rid {
-                push(&inbox, &ctx, Req::Record);
-            } else if e.id == oid {
-                push(&inbox, &ctx, Req::Home);
-            } else if e.id == qid {
-                push(&inbox, &ctx, Req::Quit);
-            }
-        })));
-    }
-    {
-        let (inbox, ctx) = (inbox.clone(), ctx.clone());
-        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
-                push(&inbox, &ctx, Req::Home);
-            }
-        }));
-    }
-    TrayIconBuilder::new().with_icon(icon).with_tooltip("Floppa Shot: Print Screen to take a screenshot").with_menu(Box::new(menu)).build().ok()
+    // right click: the app's own dark menu, the same look, words and order as Floppa StreamChat's
+    let (inbox, ctx) = (inbox.clone(), ctx.clone());
+    TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| match e {
+        TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => push(&inbox, &ctx, Req::Home),
+        TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, position, .. } => {
+            let items = vec![
+                Item { label: "New Screenshot".into(), line_above: false },
+                Item { label: "New Screen Recording".into(), line_above: false },
+                Item { label: "Show Floppa Shot".into(), line_above: false },
+                Item { label: "Check For Updates".into(), line_above: true },
+                Item { label: "Exit".into(), line_above: false },
+            ];
+            let (inbox, ctx) = (inbox.clone(), ctx.clone());
+            crate::traymenu::show(
+                position.x as i32,
+                position.y as i32,
+                items,
+                Arc::new(move |i| {
+                    let r = match i {
+                        0 => Req::Capture,
+                        1 => Req::Record,
+                        2 => Req::Home,
+                        3 => Req::CheckUpdates,
+                        _ => Req::Quit,
+                    };
+                    push(&inbox, &ctx, r);
+                }),
+            );
+        }
+        _ => {}
+    }));
+    TrayIconBuilder::new().with_icon(icon).with_tooltip("Floppa Shot: Print Screen to take a screenshot").build().ok()
 }
 
 /// Windows: put a window exactly over a monitor (physical pixels) and in front, with keyboard focus.
@@ -2176,16 +2203,8 @@ impl App {
                     ui.checkbox(&mut self.settings.check_updates, "Check for updates automatically (once a day)");
                     ui.horizontal(|ui| {
                         if ui.add_enabled(self.upd_rx.is_none(), Button::new(if self.upd_rx.is_some() { "Checking..." } else { "Check now" })).clicked() {
-                            self.upd_manual = true;
-                            self.upd_message = None;
-                            self.settings.last_update_check = chrono::Utc::now().timestamp();
-                            let (tx, rx) = channel();
-                            let ctx2 = ui.ctx().clone();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(update::check());
-                                ctx2.request_repaint();
-                            });
-                            self.upd_rx = Some(rx);
+                            let c = ui.ctx().clone();
+                            self.check_updates_now(&c);
                         }
                         if let Some(m) = &self.upd_message {
                             ui.label(m.clone());

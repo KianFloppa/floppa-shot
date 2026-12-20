@@ -53,6 +53,25 @@ jobs:
           $img = [System.Drawing.Image]::FromFile("$PWD\selftest.png")
           "selftest.png: $($img.Width) x $($img.Height)"
           if ($img.Width -ne 200 -or $img.Height -ne 120) { throw 'wrong size' }
+      - name: Tray menu picture (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath target/release/FloppaShot.exe -ArgumentList '--traymenutest' -PassThru
+          Start-Sleep 3
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\traymenu.png")
+          $p.WaitForExit(15000) | Out-Null
+      - name: Upload tray menu picture
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: traymenu
+          path: traymenu.png
       - name: Print Screen test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

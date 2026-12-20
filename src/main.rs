@@ -16,6 +16,8 @@ mod ocr;
 mod record;
 mod settings;
 mod system;
+#[allow(dead_code)]
+mod traymenu;
 mod update;
 
 use std::path::PathBuf;
@@ -80,6 +82,20 @@ fn main() {
                 let ok = hotkey::selftest();
                 let _ = std::fs::write("hooktest.txt", if ok { "ok" } else { "failed" });
                 std::process::exit(if ok { 0 } else { 1 });
+            }
+            #[cfg(windows)]
+            "--traymenutest" => {
+                // CI only: opens the tray menu at the bottom right with the mouse over the first item, for a screenshot
+                use std::sync::Arc;
+                use traymenu::Item;
+                let items = ["New Screenshot", "New Screen Recording", "Show Floppa Shot", "Check For Updates", "Exit"]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| Item { label: l.to_string(), line_above: i == 3 })
+                    .collect();
+                traymenu::show(1700, 1000, items, Arc::new(|_| {}));
+                std::thread::sleep(std::time::Duration::from_secs(8));
+                return;
             }
             "--version" => {
                 println!("Floppa Shot {VERSION}");
