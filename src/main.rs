@@ -56,6 +56,12 @@ fn main() {
                 return;
             }
             #[cfg(windows)]
+            "--standin" => {
+                // CI only: a copy named ScreenClippingHost.exe stands in for Windows' capture screen
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                return;
+            }
+            #[cfg(windows)]
             "--watchtest" => {
                 // waits for a freshly started ScreenClippingHost.exe, closes it, reports success
                 hotkey::start_watch(|| {
