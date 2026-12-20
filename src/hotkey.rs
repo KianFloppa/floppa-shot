@@ -91,7 +91,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         seen();
                         TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
                         R_HELD.store(true, Ordering::Relaxed);
-                        LAST_FIRE_MS.store(now_ms(), Ordering::Relaxed); // Windows' capture screen may open too
+                        HOOK_FIRE_MS.store(now_ms(), Ordering::Relaxed); // Windows' capture screen may open too
                         std::thread::spawn(|| {
                             if let Some(cb) = REC_CALLBACK.get() {
                                 cb();
@@ -159,28 +159,23 @@ fn seen() {
 
 static PS_HELD: AtomicBool = AtomicBool::new(false);
 static S_HELD: AtomicBool = AtomicBool::new(false);
-static LAST_FIRE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// One screenshot per press: ignores key repeat and a second trigger right after the first
-/// (holding the keys, or Windows' capture screen opening as well).
+/// When the hook last opened a capture. Only Windows' own capture screen (closed by the watcher) checks it,
+/// so one key press never gives two captures. Key presses themselves are never blocked by time:
+/// the *_HELD flags already stop key repeat, so pressing again right away always works.
+static HOOK_FIRE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// For the watcher only: skip if the hook already handled this same key press.
 fn should_fire() -> bool {
-    let now = now_ms();
-    let last = LAST_FIRE_MS.load(Ordering::Relaxed);
-    if now.saturating_sub(last) < 1200 {
-        return false;
-    }
-    LAST_FIRE_MS.store(now, Ordering::Relaxed);
-    true
+    now_ms().saturating_sub(HOOK_FIRE_MS.load(Ordering::Relaxed)) >= 1500
 }
 
 fn fire() {
-    if !should_fire() {
-        return;
-    }
+    HOOK_FIRE_MS.store(now_ms(), Ordering::Relaxed);
     // never block the hook: Windows drops slow hooks
     std::thread::spawn(|| {
         if let Some(cb) = CALLBACK.get() {
@@ -260,8 +255,6 @@ pub fn selftest() -> bool {
         false
     };
     let pause = || {
-        // past the one-shot-per-2-seconds guard
-        LAST_FIRE_MS.store(0, Ordering::Relaxed);
         std::thread::sleep(std::time::Duration::from_millis(150));
     };
     unsafe { tap(VK_SNAPSHOT) };
@@ -318,6 +311,25 @@ pub fn selftest() -> bool {
         return false;
     }
     println!("hooktest: a lost Win release is ignored");
+    // the 1.1.3 bug: a second press right after the first was ignored for over a second
+    WIN_AT.store(0, Ordering::Relaxed);
+    for n in 6..=10 {
+        unsafe { press_fast(&[(VK_LWIN, true), (VK_SHIFT, true), (0x53, true), (0x53, false), (VK_SHIFT, false), (VK_LWIN, false)]) };
+        if !wait_hits(n) {
+            eprintln!("hooktest: Win+Shift+S pressed again right away was missed (press {})", n - 5);
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for n in 11..=15 {
+        unsafe { press_fast(&[(VK_SNAPSHOT, true), (VK_SNAPSHOT, false)]) };
+        if !wait_hits(n) {
+            eprintln!("hooktest: Print Screen pressed again right away was missed (press {})", n - 10);
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    println!("hooktest: 5 quick presses in a row all caught (Win+Shift+S and Print Screen)");
     true
 }
 
