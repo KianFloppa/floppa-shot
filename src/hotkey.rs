@@ -424,6 +424,7 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
         .name("capture-watch".into())
         .spawn(move || {
             let _ = WATCH_THREAD.set(std::thread::current());
+            start_foreground_watch();
             let mut handled: Vec<u32> = Vec::new();
             loop {
                 if now_ms() < WATCH_UNTIL_MS.load(Ordering::Relaxed) {
@@ -462,8 +463,12 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                     CloseHandle(snap);
                     handled.retain(|p| found.contains(p));
                     for pid in found {
-                        if handled.contains(&pid) || pid == std::process::id() {
+                        let front = FRONT_PID.load(Ordering::Relaxed) == pid;
+                        if (handled.contains(&pid) && !front) || pid == std::process::id() {
                             continue;
+                        }
+                        if front {
+                            FRONT_PID.store(0, Ordering::Relaxed);
                         }
                         handled.push(pid);
                         let h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -479,6 +484,7 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                             let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
                             fresh = t(now).saturating_sub(t(c)) < 30_000_000; // 3 seconds
                         }
+                        fresh |= front;
                         crate::diag::log(format!("watcher: Windows' capture screen found (pid {pid}, fresh={fresh})"));
                         if fresh {
                             TerminateProcess(h, 0);
@@ -497,6 +503,63 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                         }
                     }
                 }
+            }
+        })
+        .ok();
+}
+
+/// Windows hides key presses from normal apps while an admin window (Task Manager, an installer, some games)
+/// is in front, so the hook never sees Win+Shift+S and the watcher above stays asleep. This wakes it whenever
+/// any window comes to the front that belongs to Windows' capture screen, which Windows reports to every app.
+/// Windows' capture screen that just came to the front: closed even if the program was started earlier
+/// (Windows can keep it in the background and reuse it)
+static FRONT_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn start_foreground_watch() {
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+    unsafe extern "system" fn on_front(_h: HWINEVENTHOOK, _ev: u32, hwnd: HWND, _o: i32, _c: i32, _t: u32, _ms: u32) {
+        unsafe {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 {
+                return;
+            }
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return;
+            }
+            let mut buf = [0u16; 520];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0;
+            CloseHandle(h);
+            if !ok {
+                return;
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+            let want = WATCH_NAME.get().map(String::as_str).unwrap_or("screenclippinghost.exe");
+            if path.ends_with(&format!("\\{want}")) {
+                crate::diag::log("watcher: Windows' capture screen came to the front");
+                FRONT_PID.store(pid, Ordering::Relaxed);
+                arm_watch();
+            }
+        }
+    }
+    std::thread::Builder::new()
+        .name("front-watch".into())
+        .spawn(|| unsafe {
+            const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+            const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+            let h = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(on_front), 0, 0, WINEVENT_OUTOFCONTEXT);
+            if h.is_null() {
+                crate::diag::log("watcher: couldn't watch for windows coming to the front");
+                return;
+            }
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
         })
         .ok();
