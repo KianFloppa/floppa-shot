@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.1.9",
+  "date": "2026-12-20",
+  "notes": "Fixed: Windows' own screen capture sometimes opened instead of Floppa Shot, for example when an admin window like Task Manager was in front. Floppa Shot now notices Windows' capture screen as soon as it comes up and replaces it."
+ },
+ {
   "version": "1.1.8",
   "date": "2026-12-20",
   "notes": "Fixed: Win+Shift+S often only worked every second time. Windows sometimes didn't tell Floppa Shot that you let go of S while the capture screen was open, so the next press looked like the key was still held. Floppa Shot now checks with Windows which keys are really held each time the capture screen closes."
