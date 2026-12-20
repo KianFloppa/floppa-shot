@@ -66,10 +66,9 @@ jobs:
         shell: pwsh
         run: |
           # a stand-in named like Windows' capture screen; Floppa Shot must close it and take over
-          Copy-Item target/release/FloppaShot.exe "$PWD\target\release\FakeClippingHost.exe"
-          $w = Start-Process target/release/FloppaShot.exe -ArgumentList '--watchtest','FakeClippingHost.exe' -PassThru
+          $w = Start-Process target/release/FloppaShot.exe -ArgumentList '--watchtest','FloppaShot.exe' -PassThru
           Start-Sleep 2
-          $fake = Start-Process "$PWD\target\release\FakeClippingHost.exe" -ArgumentList '--standin' -PassThru -WindowStyle Hidden
+          $fake = Start-Process target/release/FloppaShot.exe -ArgumentList '--standin' -PassThru -WindowStyle Hidden
           $w.WaitForExit(20000) | Out-Null
           "watchtest: $(Get-Content watchtest.txt -ErrorAction SilentlyContinue)"
           Start-Sleep 1

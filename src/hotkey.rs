@@ -407,7 +407,7 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                     CloseHandle(snap);
                     handled.retain(|p| found.contains(p));
                     for pid in found {
-                        if handled.contains(&pid) {
+                        if handled.contains(&pid) || pid == std::process::id() {
                             continue;
                         }
                         handled.push(pid);
