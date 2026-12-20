@@ -1,13 +1,13 @@
 {
-  "version": "1.1.1",
-  "notes": "New logo. Fixes: quitting Floppa Shot while recording now finishes the video properly (before, that file couldn't be played). Recordings now have sound on PCs whose sound output is set to 96 or 192 kHz (before, those videos were silent). On slow PCs a recording now stays in step with real time instead of falling behind the sound. New: the popup after a screenshot or recording has Show in folder.",
-  "date": "2026-12-19",
+  "version": "1.1.2",
+  "notes": "Fixed: Shift+S alone could open Floppa Shot when Windows missed the Win key being let go (after Win+L, or over a game or admin window). Floppa Shot now checks the real keyboard every time. Also lighter in the background: it no longer checks the running programs 4 times a second, only for 3 seconds after you press Win or Print Screen.",
+  "date": "2026-12-20",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "a1d1b3539cc6c92dccd74753f2bf080721ea46581079aabd0b0cdd34ac4ad65e"
+    "sha256": "b2d6895b3a9299009cd24594d1ff7fc955ddd1081b7a53051e01e431848f6488"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "fd617004d44ad5a55f6c4f396ae21c476e85e372db099918ec29ea8bc9a61313"
+    "sha256": "19b4b783f9ccd30536141a0f1a078d4f56fdd18129b7d4681035baea7a2259a7"
   }
 }
