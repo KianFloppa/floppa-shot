@@ -1,13 +1,13 @@
 {
-  "version": "1.1.6",
-  "notes": "New tray menu: right-click the tray icon for a dark menu in the same look as Floppa StreamChat, with New Screenshot, New Screen Recording, Show Floppa Shot, Check For Updates and Exit.",
+  "version": "1.1.7",
+  "notes": "Floppa Shot now keeps a short log of each screenshot key press, to track down presses that get missed.",
   "date": "2026-12-20",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "f10bca0bdc35b2b498ff3778f54493bc60287b2c0b8fca96b1ca23be7fa418c9"
+    "sha256": "c9250f358568301836b4739f8ad7d42399bf61ed906dbb36c2cf06754f154144"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "0edede22bcc63b278b6284553cf180b4ce0e39d736fd76bdb1d75589cdcbe195"
+    "sha256": "d685239ccd3a4dc5d3f7cc190e007c521b6d31e8fb3674a796bc3ab98a05c54a"
   }
 }

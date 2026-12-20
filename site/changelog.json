@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.1.7",
+  "date": "2026-12-20",
+  "notes": "Floppa Shot now keeps a short log of each screenshot key press, to track down presses that get missed."
+ },
+ {
   "version": "1.1.6",
   "date": "2026-12-20",
   "notes": "New tray menu: right-click the tray icon for a dark menu in the same look as Floppa StreamChat, with New Screenshot, New Screen Recording, Show Floppa Shot, Check For Updates and Exit."
