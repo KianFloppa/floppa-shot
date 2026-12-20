@@ -5,7 +5,7 @@
 
 
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -35,53 +35,73 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match vk {
             VK_LWIN | VK_RWIN => {
                 if down {
+                    mark_down(&WIN_AT);
                     arm_watch();
-                } else if TOOK_WIN_COMBO.swap(false, Ordering::Relaxed) {
-                    // an unused key in between, so releasing Win doesn't open Start
-                    unsafe { tap(0xE8) };
-                }
-            }
-            VK_SNAPSHOT if !injected && PRINT_SCREEN.load(Ordering::Relaxed) && !win_held() => {
-                arm_watch();
-                if down {
-                    seen();
-                    // a held key repeats: only the first press counts
-                    if !PS_HELD.swap(true, Ordering::Relaxed) {
-                        fire();
-                    }
                 } else {
-                    PS_HELD.store(false, Ordering::Relaxed);
-                }
-                return 1;
-            }
-            0x53 /* S */ if !injected && WIN_SHIFT_S.load(Ordering::Relaxed) && win_shift_held() => {
-                if down {
-                    seen();
-                    TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
-                    if !S_HELD.swap(true, Ordering::Relaxed) {
-                        fire();
+                    WIN_AT.store(0, Ordering::Relaxed);
+                    if TOOK_WIN_COMBO.swap(false, Ordering::Relaxed) {
+                        // an unused key in between, so releasing Win doesn't open Start
+                        unsafe { tap(0xE8) };
                     }
-                } else {
-                    S_HELD.store(false, Ordering::Relaxed);
                 }
-                return 1;
             }
-            0x52 /* R */ if !injected && WIN_SHIFT_R.load(Ordering::Relaxed) && win_shift_held() => {
+            VK_SHIFT | VK_LSHIFT | VK_RSHIFT => {
+                if down { mark_down(&SHIFT_AT) } else { SHIFT_AT.store(0, Ordering::Relaxed) }
+            }
+            // For each taken key, its release is always matched to its press, whatever order the keys are let go in.
+            // (Before: letting go of Win first left S counted as held, so the next press was ignored.)
+            VK_SNAPSHOT if !injected && PRINT_SCREEN.load(Ordering::Relaxed) => {
                 if down {
-                    seen();
-                    TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
-                    if !R_HELD.swap(true, Ordering::Relaxed) {
+                    if PS_HELD.load(Ordering::Relaxed) {
+                        return 1; // key repeat of a press already taken
+                    }
+                    if !win_held() {
+                        arm_watch();
+                        seen();
+                        PS_HELD.store(true, Ordering::Relaxed);
+                        fire();
+                        return 1;
+                    }
+                } else if PS_HELD.swap(false, Ordering::Relaxed) {
+                    return 1;
+                }
+            }
+            0x53 /* S */ if !injected && WIN_SHIFT_S.load(Ordering::Relaxed) => {
+                if down {
+                    if S_HELD.load(Ordering::Relaxed) {
+                        return 1;
+                    }
+                    if win_shift_held() {
+                        seen();
+                        TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
+                        S_HELD.store(true, Ordering::Relaxed);
+                        fire();
+                        return 1;
+                    }
+                } else if S_HELD.swap(false, Ordering::Relaxed) {
+                    return 1;
+                }
+            }
+            0x52 /* R */ if !injected && WIN_SHIFT_R.load(Ordering::Relaxed) => {
+                if down {
+                    if R_HELD.load(Ordering::Relaxed) {
+                        return 1;
+                    }
+                    if win_shift_held() {
+                        seen();
+                        TOOK_WIN_COMBO.store(true, Ordering::Relaxed);
+                        R_HELD.store(true, Ordering::Relaxed);
                         LAST_FIRE_MS.store(now_ms(), Ordering::Relaxed); // Windows' capture screen may open too
                         std::thread::spawn(|| {
                             if let Some(cb) = REC_CALLBACK.get() {
                                 cb();
                             }
                         });
+                        return 1;
                     }
-                } else {
-                    R_HELD.store(false, Ordering::Relaxed);
+                } else if R_HELD.swap(false, Ordering::Relaxed) {
+                    return 1;
                 }
-                return 1;
             }
             _ => {}
         }
@@ -89,22 +109,47 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
 }
 
-/// Whether a key is physically held right now. Asked fresh every time instead of remembered: Windows doesn't
-/// always tell the hook when Win is let go (after Win+L, or over an admin window or a game), and a remembered
-/// "Win is down" made plain Shift+S open Floppa Shot.
+/// When Win / Shift went down (ms since 1970), 0 = up. Kept by the hook itself, so a fast Win+Shift+S is never missed
+/// (Windows' own key state can lag a few ms behind the hook, which made 1.1.2 ignore quick presses).
+static WIN_AT: AtomicU64 = AtomicU64::new(0);
+static SHIFT_AT: AtomicU64 = AtomicU64::new(0);
+
 #[inline]
-fn held(vk: u16) -> bool {
+fn mark_down(at: &AtomicU64) {
+    if at.load(Ordering::Relaxed) == 0 {
+        at.store(now_ms(), Ordering::Relaxed); // key repeat keeps the first time
+    }
+}
+
+#[inline]
+fn async_down(vk: u16) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+/// Held if the hook saw it go down and either Windows agrees or the press is fresh (< 1.5 s). An old press that
+/// Windows says is up means its release never reached the hook (Win+L, an admin window, a game): forget it.
+/// That stops plain Shift+S from opening Floppa Shot after a missed release.
+#[inline]
+fn mod_held(at: &AtomicU64, keys: &[u16]) -> bool {
+    let t = at.load(Ordering::Relaxed);
+    if t == 0 {
+        return false;
+    }
+    if keys.iter().any(|&k| async_down(k)) || now_ms().saturating_sub(t) < 1500 {
+        return true;
+    }
+    at.store(0, Ordering::Relaxed);
+    false
 }
 
 #[inline]
 fn win_held() -> bool {
-    held(VK_LWIN) || held(VK_RWIN)
+    mod_held(&WIN_AT, &[VK_LWIN, VK_RWIN])
 }
 
 #[inline]
 fn win_shift_held() -> bool {
-    held(VK_SHIFT) && win_held()
+    win_held() && mod_held(&SHIFT_AT, &[VK_SHIFT, VK_LSHIFT, VK_RSHIFT])
 }
 
 fn seen() {
@@ -125,7 +170,7 @@ fn now_ms() -> u64 {
 fn should_fire() -> bool {
     let now = now_ms();
     let last = LAST_FIRE_MS.load(Ordering::Relaxed);
-    if now.saturating_sub(last) < 2000 {
+    if now.saturating_sub(last) < 1200 {
         return false;
     }
     LAST_FIRE_MS.store(now, Ordering::Relaxed);
@@ -217,7 +262,7 @@ pub fn selftest() -> bool {
     let pause = || {
         // past the one-shot-per-2-seconds guard
         LAST_FIRE_MS.store(0, Ordering::Relaxed);
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(150));
     };
     unsafe { tap(VK_SNAPSHOT) };
     if !wait_hits(1) {
@@ -241,7 +286,50 @@ pub fn selftest() -> bool {
         return false;
     }
     println!("hooktest: Win+Shift+S was caught");
+    // the "press it 3 times" bug: Win and Shift let go before S, then the very next press must work
+    pause();
+    unsafe { press(&[(VK_LWIN, true), (VK_SHIFT, true), (0x53, true), (VK_LWIN, false), (VK_SHIFT, false), (0x53, false)]) };
+    if !wait_hits(3) {
+        eprintln!("hooktest: Win+Shift+S (Win let go first) was not caught");
+        return false;
+    }
+    pause();
+    unsafe { press(&[(VK_LWIN, true), (VK_SHIFT, true), (0x53, true), (0x53, false), (VK_SHIFT, false), (VK_LWIN, false)]) };
+    if !wait_hits(4) {
+        eprintln!("hooktest: the press after letting Win go first was ignored");
+        return false;
+    }
+    println!("hooktest: every press counts, whatever order the keys are let go in");
+    // a fast combo: all three keys within a few ms
+    pause();
+    unsafe { press_fast(&[(VK_LWIN, true), (VK_SHIFT, true), (0x53, true), (0x53, false), (VK_SHIFT, false), (VK_LWIN, false)]) };
+    if !wait_hits(5) {
+        eprintln!("hooktest: a fast Win+Shift+S was missed");
+        return false;
+    }
+    println!("hooktest: fast Win+Shift+S was caught");
+    // a Win press whose release never arrived (after Win+L): plain Shift+S must not open Floppa Shot
+    pause();
+    WIN_AT.store(now_ms() - 5000, Ordering::Relaxed);
+    unsafe { press(&[(VK_SHIFT, true), (0x53, true), (0x53, false), (VK_SHIFT, false)]) };
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    if HITS.load(Ordering::Relaxed) != 5 {
+        eprintln!("hooktest: Shift+S after a lost Win release opened Floppa Shot");
+        return false;
+    }
+    println!("hooktest: a lost Win release is ignored");
     true
+}
+
+unsafe fn press_fast(keys: &[(u16, bool)]) {
+    let mut v: Vec<INPUT> = Vec::new();
+    for &(vk, down) in keys {
+        let mut i: INPUT = unsafe { std::mem::zeroed() };
+        i.r#type = INPUT_KEYBOARD;
+        i.Anonymous.ki = KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if down { 0 } else { KEYEVENTF_KEYUP }, time: 0, dwExtraInfo: 0 };
+        v.push(i);
+    }
+    unsafe { SendInput(v.len() as u32, v.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
 }
 
 unsafe fn press(keys: &[(u16, bool)]) {
