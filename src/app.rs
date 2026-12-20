@@ -760,6 +760,8 @@ impl App {
         if let Some(r) = done {
             let ov = self.overlay.take().unwrap();
             crate::diag::log(format!("app: capture screen {} closed ({})", ov.n, if r.is_some() { "area picked" } else { "cancelled" }));
+            #[cfg(windows)]
+            crate::hotkey::keys_reset();
             let monitor = ov.shot.monitor;
             if self.all_pending {
                 self.all_pending = false;

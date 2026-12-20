@@ -178,6 +178,24 @@ fn should_fire() -> bool {
     now_ms().saturating_sub(HOOK_FIRE_MS.load(Ordering::Relaxed)) >= 1500
 }
 
+/// Called when a capture screen closes. While it was open, Windows often never told the hook that S (and Win)
+/// came up (seen in a user's key log), so the next press of S looked like the old one still held and was ignored:
+/// "works only every second time". Here the remembered keys are set to what Windows says is held right now.
+pub fn keys_reset() {
+    for (held, vk) in [(&S_HELD, 0x53u16), (&R_HELD, 0x52), (&PS_HELD, VK_SNAPSHOT)] {
+        if !async_down(vk) {
+            held.store(false, Ordering::Relaxed);
+        }
+    }
+    if !(async_down(VK_LWIN) || async_down(VK_RWIN)) {
+        WIN_AT.store(0, Ordering::Relaxed);
+    }
+    if !(async_down(VK_SHIFT) || async_down(VK_LSHIFT) || async_down(VK_RSHIFT)) {
+        SHIFT_AT.store(0, Ordering::Relaxed);
+    }
+    crate::diag::log("hotkey: key state checked with Windows after the capture screen closed");
+}
+
 fn key_name(vk: u16) -> &'static str {
     match vk {
         VK_LWIN | VK_RWIN => "Win",
@@ -345,6 +363,16 @@ pub fn selftest() -> bool {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     println!("hooktest: 5 quick presses in a row all caught (Win+Shift+S and Print Screen)");
+    // the bug from the user's key log: S's release got lost while the capture screen was open
+    S_HELD.store(true, Ordering::Relaxed);
+    WIN_AT.store(now_ms(), Ordering::Relaxed);
+    keys_reset();
+    unsafe { press_fast(&[(VK_LWIN, true), (VK_SHIFT, true), (0x53, true), (0x53, false), (VK_SHIFT, false), (VK_LWIN, false)]) };
+    if !wait_hits(16) {
+        eprintln!("hooktest: the press after a lost S release was ignored");
+        return false;
+    }
+    println!("hooktest: a lost S release no longer eats the next press");
     true
 }
 
