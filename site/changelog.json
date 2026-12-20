@@ -2,12 +2,12 @@
  {
   "version": "1.1.3",
   "date": "2026-12-20",
-  "notes": "Fixed: Win+Shift+S sometimes needed 2 or 3 presses. Floppa Shot now notices every press, even a very fast one, and whatever order you let go of the keys. Shift+S alone still never opens it. A second screenshot right after the first now works too (the wait between them is shorter)."
+  "notes": "Win+Shift+S reacts to every single press, even very fast ones and whatever order you let go of the keys. Shift+S on its own never opens Floppa Shot. A second screenshot right after the first works too."
  },
  {
   "version": "1.1.2",
   "date": "2026-12-20",
-  "notes": "Fixed: Shift+S alone could open Floppa Shot when Windows missed the Win key being let go (after Win+L, or over a game or admin window). Floppa Shot now checks the real keyboard every time. Also lighter in the background: it no longer checks the running programs 4 times a second, only for 3 seconds after you press Win or Print Screen."
+  "notes": "Lighter in the background: Floppa Shot no longer keeps checking your running programs, it only wakes up when you press its keys."
  },
  {
   "version": "1.1.1",
