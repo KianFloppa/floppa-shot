@@ -1,13 +1,13 @@
 {
-  "version": "1.1.7",
-  "notes": "Floppa Shot now keeps a short log of each screenshot key press, to track down presses that get missed.",
+  "version": "1.1.8",
+  "notes": "Fixed: Win+Shift+S often only worked every second time. Windows sometimes didn't tell Floppa Shot that you let go of S while the capture screen was open, so the next press looked like the key was still held. Floppa Shot now checks with Windows which keys are really held each time the capture screen closes.",
   "date": "2026-12-20",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "c9250f358568301836b4739f8ad7d42399bf61ed906dbb36c2cf06754f154144"
+    "sha256": "c96f12a6ad81d1606e682fce7c96d10105d46d164a4351ee0d55a8471dd0c3e3"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "d685239ccd3a4dc5d3f7cc190e007c521b6d31e8fb3674a796bc3ab98a05c54a"
+    "sha256": "2406860ac752bb121664cb3827fa7017ef110492d323580e4d4c4cc5429ac59a"
   }
 }
