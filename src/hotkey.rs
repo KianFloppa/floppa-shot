@@ -261,6 +261,8 @@ pub static REPLACE_WINDOWS_CAPTURE: AtomicBool = AtomicBool::new(true);
 /// (Win or Print Screen); the rest of the time it sleeps and costs nothing.
 static WATCH_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WATCH_THREAD: OnceLock<std::thread::Thread> = OnceLock::new();
+/// the program name to watch for; only the CI test changes it (Windows won't start a copy named like its own)
+pub static WATCH_NAME: OnceLock<String> = OnceLock::new();
 
 fn arm_watch() {
     WATCH_UNTIL_MS.store(now_ms() + 3000, Ordering::Relaxed);
@@ -306,7 +308,7 @@ pub fn start_watch(on_open: impl Fn() + Send + Sync + 'static) {
                         loop {
                             let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
                             let name = String::from_utf16_lossy(&e.szExeFile[..n]).to_ascii_lowercase();
-                            if name == "screenclippinghost.exe" {
+                            if name == WATCH_NAME.get().map(String::as_str).unwrap_or("screenclippinghost.exe") {
                                 found.push(e.th32ProcessID);
                             }
                             if Process32NextW(snap, &mut e) == 0 {

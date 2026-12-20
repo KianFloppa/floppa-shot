@@ -63,6 +63,9 @@ fn main() {
             }
             #[cfg(windows)]
             "--watchtest" => {
+                if let Some(n) = it.next() {
+                    let _ = hotkey::WATCH_NAME.set(n.to_string_lossy().to_ascii_lowercase());
+                }
                 // waits for a freshly started ScreenClippingHost.exe, closes it, reports success
                 hotkey::start_watch(|| {
                     let _ = std::fs::write("watchtest.txt", "ok");
