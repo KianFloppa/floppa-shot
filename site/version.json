@@ -1,13 +1,13 @@
 {
-  "version": "1.1.5",
-  "notes": "Fixed: taking a second screenshot right after the first often showed nothing. The new capture screen got mixed up with the old one that was still closing. Now every capture screen opens, however fast you go.",
+  "version": "1.1.6",
+  "notes": "New tray menu: right-click the tray icon for a dark menu in the same look as Floppa StreamChat, with New Screenshot, New Screen Recording, Show Floppa Shot, Check For Updates and Exit.",
   "date": "2026-12-20",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "2d0ff46b02d165fe74d5cc35dd940e8825c8e0a30118000e806983b3d2a5f5d6"
+    "sha256": "f10bca0bdc35b2b498ff3778f54493bc60287b2c0b8fca96b1ca23be7fa418c9"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "2bd25019dc5c626de8241307e229dc21a4b313401cba3c9f6cf379efc9a2921d"
+    "sha256": "0edede22bcc63b278b6284553cf180b4ce0e39d736fd76bdb1d75589cdcbe195"
   }
 }

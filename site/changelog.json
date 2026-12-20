@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.1.6",
+  "date": "2026-12-20",
+  "notes": "New tray menu: right-click the tray icon for a dark menu in the same look as Floppa StreamChat, with New Screenshot, New Screen Recording, Show Floppa Shot, Check For Updates and Exit."
+ },
+ {
   "version": "1.1.5",
   "date": "2026-12-20",
   "notes": "Fixed: taking a second screenshot right after the first often showed nothing. The new capture screen got mixed up with the old one that was still closing. Now every capture screen opens, however fast you go."

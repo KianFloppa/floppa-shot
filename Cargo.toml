@@ -1,6 +1,6 @@
 [package]
 name = "floppa-shot"
-version = "1.1.5"
+version = "1.1.6"
 edition = "2021"
 description = "Floppa Shot: fast screenshot tool for Windows and Linux, a Snipping Tool replacement without bloat"
 license = "MIT"
