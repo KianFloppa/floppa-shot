@@ -165,7 +165,7 @@ pub fn screen_count() -> i32 {
 #[cfg(not(windows))]
 pub fn grab_all() -> Result<RgbaImage, String> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_none() {
-        return grab_wayland().map(|s| s.img);
+        return grab_wayland("CaptureWorkspace").map(|s| s.img);
     }
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
@@ -195,7 +195,7 @@ pub fn screen_count() -> i32 {
 #[cfg(not(windows))]
 pub fn grab() -> Result<Shot, String> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_none() {
-        return grab_wayland();
+        return grab_wayland("CaptureActiveScreen");
     }
     grab_x11()
 }
@@ -268,7 +268,15 @@ fn x11_windows(conn: &impl x11rb::connection::Connection, root: u32, mon: PRect)
 
 /// Wayland doesn't let apps read the screen; the desktop's own tool takes the full picture.
 #[cfg(not(windows))]
-fn grab_wayland() -> Result<Shot, String> {
+fn grab_wayland(kwin_method: &str) -> Result<Shot, String> {
+    // KDE hands the picture over directly, which is much faster than starting another screenshot program
+    match grab_kwin(kwin_method) {
+        Ok(img) => {
+            let monitor = PRect { x: 0, y: 0, w: img.width() as i32, h: img.height() as i32 };
+            return Ok(Shot { img, monitor, windows: Vec::new() });
+        }
+        Err(e) => crate::diag::log(format!("capture: KDE direct capture not usable: {e}")),
+    }
     let tmp = std::env::temp_dir().join(format!("floppa-shot-{}.png", std::process::id()));
     let t = tmp.to_string_lossy().to_string();
     let tries: [(&str, Vec<&str>); 4] = [
@@ -288,9 +296,80 @@ fn grab_wayland() -> Result<Shot, String> {
     Err("On Wayland, Floppa Shot needs grim, gnome-screenshot or spectacle to read the screen.".into())
 }
 
+/// KDE Plasma's own screen capture (org.kde.KWin.ScreenShot2): raw pixels through a pipe. KWin only answers
+/// programs whose menu entry asks for it (X-KDE-DBUS-Restricted-Interfaces), as FloppaOS's package does.
+#[cfg(not(windows))]
+fn grab_kwin(method: &str) -> Result<RgbaImage, String> {
+    use std::collections::HashMap;
+    use std::io::Read as _;
+    use zbus::zvariant::{Fd, OwnedValue, Value};
+
+    let err = |e: zbus::Error| e.to_string();
+    let conn = zbus::blocking::Connection::session().map_err(err)?;
+    let (mut read, write) = std::io::pipe().map_err(|e| e.to_string())?;
+    // the other end is read on its own thread, so a picture larger than the pipe never stalls
+    let reader = std::thread::spawn(move || {
+        let mut raw = Vec::new();
+        read.read_to_end(&mut raw).map(|_| raw)
+    });
+    let mut options: HashMap<&str, Value> = HashMap::new();
+    options.insert("native-resolution", Value::from(true));
+    if method == "CaptureActiveScreen" {
+        options.insert("include-cursor", Value::from(false));
+    }
+    let owned = std::os::fd::OwnedFd::from(write);
+    let reply = conn.call_method(
+        Some("org.kde.KWin"),
+        "/org/kde/KWin/ScreenShot2",
+        Some("org.kde.KWin.ScreenShot2"),
+        method,
+        &(options, Fd::from(&owned)),
+    );
+    drop(owned); // our copy of the writing end, or the reader would never see the end
+    let reply = reply.map_err(err)?;
+    let info: HashMap<String, OwnedValue> = reply.body().deserialize().map_err(err)?;
+    drop(reply);
+    let num = |k: &str| info.get(k).and_then(|v| u32::try_from(v).ok()).ok_or_else(|| format!("no {k} in the answer"));
+    let (w, h, stride, format) = (num("width")?, num("height")?, num("stride")?, num("format")?);
+    let raw = reader.join().map_err(|_| "reading the picture failed")?.map_err(|e| e.to_string())?;
+    from_qimage(&raw, w, h, stride, format)
+}
+
+/// Pixels in one of Qt's 32-bit image formats as opaque RGBA.
+#[cfg(not(windows))]
+fn from_qimage(raw: &[u8], w: u32, h: u32, stride: u32, format: u32) -> Result<RgbaImage, String> {
+    let bgr = match format {
+        4..=6 => true,    // RGB32, ARGB32, ARGB32 premultiplied
+        16..=18 => false, // RGBX8888, RGBA8888, RGBA8888 premultiplied
+        _ => return Err(format!("picture format {format} not known")),
+    };
+    let (row, stride) = (w as usize * 4, stride as usize);
+    if w == 0 || h == 0 || stride < row || raw.len() < stride * (h as usize - 1) + row {
+        return Err("the picture is incomplete".into());
+    }
+    let mut out = Vec::with_capacity(row * h as usize);
+    for line in raw.chunks(stride).take(h as usize) {
+        for c in line[..row].chunks_exact(4) {
+            out.extend_from_slice(&if bgr { [c[2], c[1], c[0], 255] } else { [c[0], c[1], c[2], 255] });
+        }
+    }
+    RgbaImage::from_raw(w, h, out).ok_or_else(|| "Bad screenshot size".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
+    #[test]
+    fn qimage_rows_and_channel_order() {
+        // one pixel per row, 8 bytes per row (4 of padding); ARGB32 in memory is blue, green, red, alpha
+        let raw = [1, 2, 3, 0, 9, 9, 9, 9, 4, 5, 6, 0, 9, 9, 9, 9];
+        let img = from_qimage(&raw, 1, 2, 8, 5).unwrap();
+        assert_eq!(img.into_raw(), [3, 2, 1, 255, 6, 5, 4, 255]);
+        assert!(from_qimage(&raw, 1, 3, 8, 5).is_err());
+        assert!(from_qimage(&raw, 1, 2, 8, 30).is_err());
+    }
+
     #[test]
     fn intersect_and_crop() {
         let a = PRect { x: 0, y: 0, w: 100, h: 50 };
