@@ -56,6 +56,8 @@ Print Screen, pick an area, and it's copied and saved. Mark it up, blur private 
 |---|---|
 | `FloppaShot.exe` | Opens the window (and keeps the keys working in the background) |
 | `--capture` (or `/clip`) | Takes a screenshot right away (bind it to a key on Linux) |
+| `--check-updates` | Opens the settings and looks for a new version |
+| `--tray` | Linux: only the tray icon (its own small process without a window; Floppa Shot starts it) |
 | `--background` | Starts quietly in the tray (used by "start with Windows") |
 | `<picture>` | Opens a picture in the editor |
 | `--uninstall` | Removes the install, start-with-Windows and shortcuts |
@@ -98,6 +100,7 @@ A `v*` tag publishes a GitHub release with both files.
 | File | What's in it |
 |---|---|
 | `src/main.rs` | Command line, single instance hand-off, the invisible root window |
+| `src/tray_linux.rs`, `src/linuxtray.rs`, `src/traymenu_linux.rs` | Linux tray: its own small process (`--tray`) that starts Floppa Shot for whatever is clicked, because on Linux the app closes after each screenshot. On KDE the menu is drawn by the app like on Windows, elsewhere by the desktop. The last two files are the same in floppa-streamchat, finals-data-app and floppachat/desktop: change them together |
 | `src/app.rs` | Capture overlay, "copied" popup, main window (history, editor, settings), tray, window placement |
 | `src/capture.rs` | Taking the picture: GDI (Windows), X11 / desktop tools (Linux), window list |
 | `src/hotkey.rs` | Windows keyboard hook for Print Screen and Win+Shift+S |

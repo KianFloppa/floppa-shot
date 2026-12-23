@@ -21,6 +21,11 @@ pub fn send_to_running(files: &[PathBuf]) -> bool {
     let _ = c.set_read_timeout(Some(Duration::from_millis(1500)));
     let mut msg = format!("FLOPPA {token}\n");
     for f in files {
+        // a job ("::capture"), not a file: it must arrive as it is
+        if f.to_string_lossy().starts_with("::") {
+            msg.push_str(&format!("{}\n", f.display()));
+            continue;
+        }
         let abs = std::fs::canonicalize(f).unwrap_or_else(|_| std::env::current_dir().map(|d| d.join(f)).unwrap_or(f.clone()));
         let mut s = abs.display().to_string();
         if let Some(rest) = s.strip_prefix(r"\\?\") {
@@ -69,7 +74,6 @@ pub fn listen(inbox: Arc<Mutex<Vec<PathBuf>>>, wake: impl Fn() + Send + 'static)
             }
             let mut c = conn;
             let _ = c.write_all(b"OK\n");
-            inbox.lock().unwrap().push(PathBuf::from("::focus"));
             inbox.lock().unwrap().extend(files);
             wake();
         }

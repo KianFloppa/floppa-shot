@@ -44,6 +44,8 @@ pub struct Settings {
     pub record_sound: bool,
     pub record_fps: u32,
     pub record_dir: Option<PathBuf>,
+    /// Linux: an icon in the tray (on Windows it is always there)
+    pub tray_icon: bool,
 }
 
 impl Default for Settings {
@@ -69,6 +71,7 @@ impl Default for Settings {
             record_sound: true,
             record_fps: 30,
             record_dir: None,
+            tray_icon: true,
         }
     }
 }

@@ -13,12 +13,18 @@ mod fonts;
 #[cfg(windows)]
 mod hotkey;
 mod ipc;
+#[cfg(target_os = "linux")]
+mod linuxtray;
 mod ocr;
 mod record;
 mod settings;
 mod system;
 #[allow(dead_code)]
 mod traymenu;
+#[cfg(target_os = "linux")]
+mod tray_linux;
+#[cfg(target_os = "linux")]
+mod traymenu_linux;
 mod update;
 
 use std::path::PathBuf;
@@ -35,6 +41,8 @@ pub struct Args {
     /// open this picture in the editor
     pub open: Option<PathBuf>,
     pub updated: bool,
+    /// open the settings and look for a new version (the tray menu on Linux)
+    pub check_updates: bool,
     /// automated test: take a screenshot through the normal path, cut a fixed area, save it here, quit
     pub selftest: Option<PathBuf>,
     /// pick an area and record it
@@ -53,6 +61,12 @@ fn main() {
             "--record" => args.record = true,
             "--rectest" => args.rectest = it.next().map(PathBuf::from),
             "--updated" => args.updated = true,
+            "--check-updates" => args.check_updates = true,
+            #[cfg(target_os = "linux")]
+            "--tray" => {
+                tray_linux::run();
+                return;
+            }
             "--selftest" => args.selftest = it.next().map(PathBuf::from),
             "--uninstall" => {
                 let _ = system::uninstall();
@@ -131,7 +145,13 @@ fn main() {
 
     // one copy at a time: a second start hands its job to the running one
     if args.selftest.is_none() {
-        let msg = if args.record {
+        #[cfg(target_os = "linux")]
+        if settings::Settings::load().tray_icon {
+            tray_linux::ensure();
+        }
+        let msg = if args.check_updates {
+            vec![PathBuf::from("::updates")]
+        } else if args.record {
             vec![PathBuf::from("::record")]
         } else if args.capture {
             vec![PathBuf::from("::capture")]
@@ -147,6 +167,10 @@ fn main() {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    if args.selftest.is_none() && !system::status().installed {
+        linuxtray::window_icon("floppa-shot", "Floppa Shot", ICON_PNG); // the taskbar icon of a copy that isn't installed
+    }
     let icon = {
         let img = image::load_from_memory(ICON_PNG).map(|i| i.to_rgba8()).ok();
         img.map(|i| std::sync::Arc::new(eframe::egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }))

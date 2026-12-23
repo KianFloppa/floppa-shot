@@ -215,6 +215,8 @@ impl App {
                         "::capture" => capture_now(&inbox2, &ctx2),
                         "::record" => push(&inbox2, &ctx2, Req::Record),
                         "::background" => {}
+                        "::updates" => push(&inbox2, &ctx2, Req::CheckUpdates),
+                        "::quit" => push(&inbox2, &ctx2, Req::Quit),
                         "::focus" => push(&inbox2, &ctx2, Req::Home),
                         _ => push(&inbox2, &ctx2, Req::Open(p)),
                     }
@@ -305,6 +307,8 @@ impl App {
                 std::thread::sleep(Duration::from_millis(1500));
                 capture_now(&inbox2, &ctx2);
             });
+        } else if args.check_updates {
+            push(&app.inbox, &ctx, Req::CheckUpdates);
         } else if args.record {
             push(&app.inbox, &ctx, Req::Record);
         } else if args.capture {
@@ -320,7 +324,7 @@ impl App {
         }
         if app.settings.check_updates && args.selftest.is_none() && !packaged() {
             let now = chrono::Utc::now().timestamp();
-            if now - app.settings.last_update_check > 20 * 3600 {
+            if !args.check_updates && now - app.settings.last_update_check > 20 * 3600 {
                 app.settings.last_update_check = now;
                 app.settings.save();
                 let (tx, rx) = channel();
@@ -2223,6 +2227,23 @@ impl App {
                                 Err(e) => self.flash(e),
                             }
                             self.status = system::status();
+                        }
+                    }
+
+                    #[cfg(target_os = "linux")]
+                    {
+                        section(ui, "Tray");
+                        if ui.checkbox(&mut self.settings.tray_icon, "Icon in the tray (New Screenshot, New Screen Recording, Check For Updates)").changed() {
+                            self.settings.save();
+                            if self.settings.tray_icon {
+                                crate::tray_linux::ensure();
+                            }
+                        }
+                        let mut auto = system::tray_autostart();
+                        if ui.add_enabled(self.settings.tray_icon, egui::Checkbox::new(&mut auto, "Show it as soon as you sign in")).changed() {
+                            if let Err(e) = system::set_tray_autostart(auto) {
+                                self.flash(e);
+                            }
                         }
                     }
 

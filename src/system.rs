@@ -259,8 +259,12 @@ mod linux {
     fn desktop_file() -> PathBuf {
         data_home().join("applications/floppa-shot.desktop")
     }
+    /// In the app menu (an entry only for the window's icon doesn't count)
+    fn in_menu() -> bool {
+        std::fs::read_to_string(desktop_file()).is_ok_and(|t| !crate::linuxtray::hidden_entry(&t))
+    }
     pub fn status() -> Status {
-        let installed = packaged() || desktop_file().is_file();
+        let installed = packaged() || in_menu();
         Status { installed, running_installed: installed, autostart: false, windows_print_screen: false }
     }
     pub fn install() -> Result<(), String> {
@@ -282,7 +286,26 @@ mod linux {
         .map_err(|e| e.to_string())?;
         Ok(())
     }
+    /// The tray icon at sign-in. FloppaOS brings a system-wide entry; the user's own file of the same name goes before it.
+    const TRAY_ENTRY: &str = "floppa-shot-tray.desktop";
+    fn own_tray_entry() -> PathBuf {
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| crate::settings::home().join(".config")).join("autostart").join(TRAY_ENTRY)
+    }
+    pub fn tray_autostart() -> bool {
+        match std::fs::read_to_string(own_tray_entry()) {
+            Ok(t) => !t.lines().any(|l| l == "Hidden=true"),
+            Err(_) => std::path::Path::new("/etc/xdg/autostart").join(TRAY_ENTRY).is_file(),
+        }
+    }
+    pub fn set_tray_autostart(on: bool) -> Result<(), String> {
+        let f = own_tray_entry();
+        let exe = if in_menu() || packaged() { installed_exe() } else { std::env::current_exe().map_err(|e| e.to_string())? };
+        std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
+        let hidden = if on { "" } else { "Hidden=true\n" };
+        std::fs::write(&f, format!("[Desktop Entry]\nType=Application\nName=Floppa Shot tray icon\nExec=\"{}\" --tray\nIcon=floppa-shot\nTerminal=false\nNoDisplay=true\n{hidden}", exe.display())).map_err(|e| e.to_string())
+    }
     pub fn uninstall() -> Result<(), String> {
+        let _ = std::fs::remove_file(own_tray_entry());
         let _ = std::fs::remove_file(desktop_file());
         let _ = std::fs::remove_file(installed_exe());
         Ok(())
