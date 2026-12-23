@@ -245,14 +245,22 @@ mod linux {
     fn data_home() -> PathBuf {
         std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| crate::settings::home().join(".local/share"))
     }
+    /// Installed by the system's package manager (FloppaOS ships it this way): it brings the menu entry,
+    /// the keys and the updates, so the app must not install or update a second copy of itself.
+    pub fn packaged() -> bool {
+        std::env::current_exe().map(|e| e.starts_with("/usr")).unwrap_or(false)
+    }
     pub fn installed_exe() -> PathBuf {
+        if packaged() {
+            return PathBuf::from("/usr/bin/floppa-shot");
+        }
         crate::settings::home().join(".local/bin/floppa-shot")
     }
     fn desktop_file() -> PathBuf {
         data_home().join("applications/floppa-shot.desktop")
     }
     pub fn status() -> Status {
-        let installed = desktop_file().is_file();
+        let installed = packaged() || desktop_file().is_file();
         Status { installed, running_installed: installed, autostart: false, windows_print_screen: false }
     }
     pub fn install() -> Result<(), String> {

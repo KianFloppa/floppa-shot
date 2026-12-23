@@ -318,7 +318,7 @@ impl App {
         if args.updated {
             app.flash(format!("Updated to Floppa Shot {}.", crate::VERSION));
         }
-        if app.settings.check_updates && args.selftest.is_none() {
+        if app.settings.check_updates && args.selftest.is_none() && !packaged() {
             let now = chrono::Utc::now().timestamp();
             if now - app.settings.last_update_check > 20 * 3600 {
                 app.settings.last_update_check = now;
@@ -439,6 +439,10 @@ impl App {
 impl App {
     /// "Check now" in Settings and Check For Updates in the tray menu: the answer shows in Settings.
     fn check_updates_now(&mut self, ctx: &egui::Context) {
+        if packaged() {
+            self.upd_message = Some("Updates come with \"Update FloppaOS\".".into());
+            return;
+        }
         if self.upd_rx.is_some() {
             return;
         }
@@ -2197,7 +2201,7 @@ impl App {
                     #[cfg(not(windows))]
                     {
                         section(ui, "Keys");
-                        ui.label("Bind this command to a key in your desktop's keyboard settings:");
+                        ui.label(if packaged() { "Print Screen and Win+Shift+S are already set up. The command behind them:" } else { "Bind this command to a key in your desktop's keyboard settings:" });
                         let mut cmd = format!("{} --capture", system::installed_exe().display());
                         ui.add(egui::TextEdit::singleline(&mut cmd).desired_width(f32::INFINITY));
                         let st = self.status.clone();
@@ -2260,3 +2264,11 @@ fn mode_name(m: Mode) -> &'static str {
 
 #[allow(dead_code)]
 fn _unused(_: CornerRadius) {}
+
+/// See system::packaged (Linux only; Windows always updates itself).
+fn packaged() -> bool {
+    #[cfg(not(windows))]
+    return system::packaged();
+    #[cfg(windows)]
+    false
+}
