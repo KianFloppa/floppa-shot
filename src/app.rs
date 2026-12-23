@@ -751,12 +751,16 @@ impl App {
             .with_title(title.clone())
             .with_decorations(false)
             .with_always_on_top()
-            .with_taskbar(false)
-            .with_resizable(false)
-            .with_position([m.x as f32 / ppp, m.y as f32 / ppp])
-            .with_inner_size([m.w as f32 / ppp, m.h as f32 / ppp]);
-        // Wayland ignores window positions: fullscreen is the only way to cover the screen
-        let vb = if cfg!(windows) { vb } else { vb.with_fullscreen(true) };
+            .with_taskbar(false);
+        // Wayland ignores window positions, so fullscreen is the only way to cover the screen. The window must
+        // stay resizable there: KWin does not make a fixed-size window fullscreen (the picture got squashed).
+        let vb = if cfg!(windows) {
+            vb.with_resizable(false)
+                .with_position([m.x as f32 / ppp, m.y as f32 / ppp])
+                .with_inner_size([m.w as f32 / ppp, m.h as f32 / ppp])
+        } else {
+            vb.with_fullscreen(true)
+        };
         let mut done: Option<Option<RgbaImage>> = None;
         let id = ViewportId::from_hash_of(("floppa-shot-overlay", n));
         ctx.show_viewport_immediate(id, vb, |ui, _class| {
@@ -822,6 +826,7 @@ impl App {
             #[cfg(not(windows))]
             {
                 ov.placed = true;
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
             }
         }
@@ -831,8 +836,15 @@ impl App {
         if ov.tex.is_none() {
             ov.tex = Some(tex_from(ctx, "frozen", &ov.shot.img));
         }
-        let full = root.max_rect();
         let img_w = ov.shot.img.width() as f32;
+        // never stretch the picture: keep its shape, even if the window is not (yet) the size of the screen
+        let area = root.max_rect();
+        let shape = vec2(img_w, ov.shot.img.height() as f32);
+        let full = if cfg!(windows) {
+            area
+        } else {
+            Rect::from_center_size(area.center(), shape * (area.width() / shape.x).min(area.height() / shape.y))
+        };
         let sx = img_w / full.width().max(1.0);
         let to_img = |p: Pos2| ((p.x - full.left()) * sx, (p.y - full.top()) * sx);
         let to_screen = |r: PRect| Rect::from_min_size(pos2(full.left() + r.x as f32 / sx, full.top() + r.y as f32 / sx), vec2(r.w as f32 / sx, r.h as f32 / sx));

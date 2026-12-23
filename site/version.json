@@ -1,6 +1,6 @@
 {
   "version": "1.1.9",
-  "notes": "Fixed: Windows' own screen capture sometimes opened instead of Floppa Shot, for example when an admin window like Task Manager was in front. Floppa Shot now notices Windows' capture screen as soon as it comes up and replaces it. Linux: Floppa Shot now starts on Wayland desktops such as KDE Plasma (updated 2026-12-23). Linux: a system-packaged copy (FloppaOS) is updated by the system, not by the app.",
+  "notes": "Fixed: Windows' own screen capture sometimes opened instead of Floppa Shot, for example when an admin window like Task Manager was in front. Floppa Shot now notices Windows' capture screen as soon as it comes up and replaces it. Linux: Floppa Shot now starts on Wayland desktops such as KDE Plasma (updated 2026-12-23). Linux: a system-packaged copy (FloppaOS) is updated by the system, not by the app. Linux: the capture screen goes properly full screen and is no longer stretched.",
   "date": "2026-12-20",
   "windows": {
     "file": "FloppaShot.exe",
@@ -8,6 +8,6 @@
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "90f253388410495a9e79c7d18e5e03667f3c6e0f8029bdf53831e25582369dfb"
+    "sha256": "3d0afade5bb713a8981a99a1636e414f37cdd8ab3637ec233050fc99ad887147"
   }
 }
