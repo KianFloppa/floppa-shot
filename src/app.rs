@@ -751,6 +751,8 @@ impl App {
             .with_resizable(false)
             .with_position([m.x as f32 / ppp, m.y as f32 / ppp])
             .with_inner_size([m.w as f32 / ppp, m.h as f32 / ppp]);
+        // Wayland ignores window positions: fullscreen is the only way to cover the screen
+        let vb = if cfg!(windows) { vb } else { vb.with_fullscreen(true) };
         let mut done: Option<Option<RgbaImage>> = None;
         let id = ViewportId::from_hash_of(("floppa-shot-overlay", n));
         ctx.show_viewport_immediate(id, vb, |ui, _class| {
