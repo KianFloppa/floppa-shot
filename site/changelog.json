@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.2.1",
+  "date": "2026-12-24",
+  "notes": "New: the app icon fills its space, so it is as big as other taskbar icons."
+ },
+ {
   "version": "1.2.0",
   "date": "2026-12-23",
   "notes": "Linux: a tray icon with the same menu as on Windows (New Screenshot, New Screen Recording, Check For Updates). Linux on KDE Plasma: the system-packaged copy takes the screen picture directly, without the delay of starting another screenshot tool."

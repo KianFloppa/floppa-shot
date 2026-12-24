@@ -1,13 +1,13 @@
 {
-  "version": "1.2.0",
-  "notes": "Linux: a tray icon with the same menu as on Windows (New Screenshot, New Screen Recording, Check For Updates)",
-  "date": "2026-12-23",
+  "version": "1.2.1",
+  "notes": "New: the app icon fills its space, so it is as big as other taskbar icons.",
+  "date": "2026-12-24",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "29afa25c2018d0ccafd844e613fc562ae36c67f542dd110d1cfb896ca4ee9fc8"
+    "sha256": "4913ea7dafea86e87735fbc963db3df0d14e986e1e7a7b63a9fc98f012714077"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "fa08ada7c103ee1215eea9dc6c2c488e8dfc2f1c345ad056ec06f834c18e13a7"
+    "sha256": "625c22292f3fd7676e23facbbc4fd1413b0920191c1b3cb7c2cc5957ebfb84fa"
   }
 }
