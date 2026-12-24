@@ -14,6 +14,8 @@ mod fonts;
 mod hotkey;
 mod ipc;
 #[cfg(target_os = "linux")]
+mod clipboard_linux;
+#[cfg(target_os = "linux")]
 mod linuxtray;
 mod ocr;
 mod record;
@@ -21,6 +23,8 @@ mod settings;
 mod system;
 #[allow(dead_code)]
 mod traymenu;
+#[cfg(target_os = "linux")]
+mod toast_linux;
 #[cfg(target_os = "linux")]
 mod tray_linux;
 #[cfg(target_os = "linux")]
@@ -65,6 +69,33 @@ fn main() {
             #[cfg(target_os = "linux")]
             "--tray" => {
                 tray_linux::run();
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            "--hold-clipboard" => {
+                clipboard_linux::hold(&it.next().map(|k| k.to_string_lossy().to_string()).unwrap_or_default());
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            "--popuptest" => {
+                // automated test: copies a picture like a screenshot and shows the popup, without any window
+                let Ok(img) = image::open(PathBuf::from(it.next().unwrap_or_default())) else { return };
+                let img = img.to_rgba8();
+                let copied = clipboard_linux::Holder::default().image(&img);
+                let card = toast_linux::Card { thumb: image::imageops::thumbnail(&img, 330, 330 * img.height() / img.width().max(1)), title: "Copied and saved".into(), sub: "Click to mark it up or copy the text".into(), folder: true };
+                let (tx, rx) = std::sync::mpsc::channel();
+                let h = toast_linux::show(card, 6, move || drop(tx.send(())));
+                let _ = rx.recv();
+                println!("popuptest: copied={copied} place={} end={:?}", toast_linux::supported(), h.result());
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            "--save-clipboard" => {
+                // automated test: the picture in the clipboard as a file
+                match clipboard_linux::save_current(&PathBuf::from(it.next().unwrap_or_default())) {
+                    Ok((w, h)) => println!("clipboard: {w}x{h}"),
+                    Err(e) => println!("clipboard: {e}"),
+                }
                 return;
             }
             "--selftest" => args.selftest = it.next().map(PathBuf::from),

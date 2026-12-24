@@ -96,6 +96,9 @@ struct Toast {
     frames: u32,
     /// a saved screen recording: clicking opens it
     video: Option<PathBuf>,
+    /// Wayland: the popup as a layer surface, bottom right (toast_linux.rs)
+    #[cfg(target_os = "linux")]
+    native: Option<crate::toast_linux::Handle>,
 }
 
 struct EditorView {
@@ -133,7 +136,10 @@ pub struct App {
     editor: Option<EditorView>,
     /// a delayed capture: when to take it
     capture_at: Option<Instant>,
+    #[cfg(not(target_os = "linux"))]
     clipboard: Option<arboard::Clipboard>,
+    #[cfg(target_os = "linux")]
+    clipboard: crate::clipboard_linux::Holder,
     message: Option<(String, Instant)>,
     history: Vec<PathBuf>,
     history_tex: Vec<(PathBuf, egui::TextureHandle)>,
@@ -212,7 +218,11 @@ impl App {
                 for p in items {
                     let s = p.to_string_lossy().to_string();
                     match s.as_str() {
-                        "::capture" => capture_now(&inbox2, &ctx2),
+                        "::capture" => {
+                            #[cfg(target_os = "linux")]
+                            crate::toast_linux::hide_all();
+                            capture_now(&inbox2, &ctx2)
+                        }
                         "::record" => push(&inbox2, &ctx2, Req::Record),
                         "::background" => {}
                         "::updates" => push(&inbox2, &ctx2, Req::CheckUpdates),
@@ -252,7 +262,10 @@ impl App {
             page: Page::Home,
             editor: None,
             capture_at: None,
+            #[cfg(not(target_os = "linux"))]
             clipboard: arboard::Clipboard::new().ok(),
+            #[cfg(target_os = "linux")]
+            clipboard: Default::default(),
             message: None,
             history: Vec::new(),
             history_tex: Vec::new(),
@@ -369,6 +382,12 @@ impl App {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn copy_image(&mut self, img: &RgbaImage) -> bool {
+        self.clipboard.image(img)
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn copy_image(&mut self, img: &RgbaImage) -> bool {
         let data = arboard::ImageData { width: img.width() as usize, height: img.height() as usize, bytes: std::borrow::Cow::Borrowed(img.as_raw()) };
         match self.clipboard.as_mut() {
@@ -422,7 +441,7 @@ impl App {
                 (false, Some(_)) => "Saved",
                 (false, None) => "Screenshot taken",
             };
-            self.toast = Some(Toast { thumb: None, img: Arc::new(img), path, shown: Instant::now(), monitor, placed: false, text: text.into(), frames: 0, video: None });
+            self.toast = Some(Toast { thumb: None, img: Arc::new(img), path, shown: Instant::now(), monitor, placed: false, text: text.into(), frames: 0, video: None, #[cfg(target_os = "linux")] native: None });
         }
     }
 
@@ -1090,8 +1109,46 @@ fn freehand_cut(img: &RgbaImage, pts: &[(f32, f32)]) -> Option<RgbaImage> {
 
 // ---------------------------------------------------------------- "copied" popup
 
+fn toast_sub(t: &Toast) -> &'static str {
+    if t.video.is_some() {
+        "Click to watch it"
+    } else if t.path.is_none() && t.text.starts_with("Still here") {
+        "Floppa Shot keeps running in the tray"
+    } else {
+        "Click to mark it up or copy the text"
+    }
+}
+
 impl App {
+    /// The popup as the desktop's own layer: only there it can be at the bottom right on Wayland.
+    #[cfg(target_os = "linux")]
+    fn toast_native(&mut self, ctx: &egui::Context) {
+        let t = self.toast.as_mut().unwrap();
+        let sub = toast_sub(t);
+        let h = t.native.get_or_insert_with(|| {
+            let (w0, h0) = (t.img.width().max(1) as f32, t.img.height().max(1) as f32);
+            let k = (330.0 / w0).min(216.0 / h0).min(1.0);
+            let card = crate::toast_linux::Card {
+                thumb: image::imageops::thumbnail(&*t.img, ((w0 * k) as u32).max(1), ((h0 * k) as u32).max(1)),
+                title: t.text.clone(),
+                sub: sub.into(),
+                folder: t.video.is_some() || t.path.is_some(),
+            };
+            let ctx = ctx.clone();
+            crate::toast_linux::show(card, if t.video.is_some() { 10 } else { 6 }, move || ctx.request_repaint())
+        });
+        if let Some(hit) = h.result() {
+            self.toast_action(hit as i32);
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
     fn toast_viewport(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        if crate::toast_linux::supported() {
+            return self.toast_native(ctx);
+        }
         let t = self.toast.as_ref().unwrap();
         let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
         let (w, h) = (360.0, 92.0);
@@ -1141,13 +1198,7 @@ impl App {
             let ir = fit(Rect::from_min_size(full.min + vec2(10.0, 10.0), vec2(110.0, h - 20.0)), tex.resolution_vec2().into(), 0.5);
             p.image(tex.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             p.text(pos2(full.left() + 134.0, full.top() + 22.0), Align2::LEFT_CENTER, &t.text, FontId::proportional(15.0), Color32::WHITE);
-            let sub = if t.video.is_some() {
-                "Click to watch it"
-            } else if t.path.is_none() && t.text.starts_with("Still here") {
-                "Floppa Shot keeps running in the tray"
-            } else {
-                "Click to mark it up or copy the text"
-            };
+            let sub = toast_sub(t);
             p.text(pos2(full.left() + 134.0, full.top() + 46.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.5), Color32::from_gray(170));
             // "Show in folder" for a saved file (to upload or send it)
             let mut folder_clicked = false;
@@ -1180,6 +1231,11 @@ impl App {
         if action == 0 && t.shown.elapsed() > Duration::from_secs(if t.video.is_some() { 10 } else { 6 }) {
             action = 2;
         }
+        self.toast_action(action);
+    }
+
+    /// 1 = edit (or watch), 2 = close, 3 = show in folder
+    fn toast_action(&mut self, action: i32) {
         if action == 1 && self.toast.as_ref().map(|t| t.video.is_some()).unwrap_or(false) {
             let t = self.toast.take().unwrap();
             system::open_uri(&t.video.unwrap().display().to_string());
@@ -1259,7 +1315,7 @@ impl App {
             let r = self.rec.take().unwrap();
             match res {
                 Ok(path) => {
-                    self.toast = Some(Toast { thumb: None, img: Arc::new(r.thumb), path: None, shown: Instant::now(), monitor: r.monitor, placed: false, text: "Recording saved".into(), frames: 0, video: Some(path) });
+                    self.toast = Some(Toast { thumb: None, img: Arc::new(r.thumb), path: None, shown: Instant::now(), monitor: r.monitor, placed: false, text: "Recording saved".into(), frames: 0, video: Some(path), #[cfg(target_os = "linux")] native: None });
                 }
                 Err(e) => {
                     self.main_open = true;
@@ -1477,7 +1533,7 @@ impl App {
                 if self.toast.is_none() {
                     let img = Arc::new(image::load_from_memory(crate::ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default());
                     let monitor = capture::grab().map(|s| s.monitor).unwrap_or(PRect { x: 0, y: 0, w: 1920, h: 1080 });
-                    self.toast = Some(Toast { thumb: None, img, path: None, shown: Instant::now(), monitor, placed: false, text: "Still here: press Print Screen".into(), frames: 0, video: None });
+                    self.toast = Some(Toast { thumb: None, img, path: None, shown: Instant::now(), monitor, placed: false, text: "Still here: press Print Screen".into(), frames: 0, video: None, #[cfg(target_os = "linux")] native: None });
                 }
             }
         }
@@ -1779,6 +1835,9 @@ impl App {
                 ed.ocr = None;
                 if let Ok(t) = &r {
                     if !t.is_empty() {
+                        #[cfg(target_os = "linux")]
+                        self.clipboard.text(t);
+                        #[cfg(not(target_os = "linux"))]
                         if let Some(c) = self.clipboard.as_mut() {
                             let _ = c.set_text(t.clone());
                         }
