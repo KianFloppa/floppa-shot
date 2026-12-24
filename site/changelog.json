@@ -1,5 +1,10 @@
 [
  {
+  "version": "1.2.2",
+  "date": "2026-12-24",
+  "notes": "Linux: a screenshot now stays in the clipboard after Floppa Shot closes, and the popup sits at the bottom right instead of the middle of the screen."
+ },
+ {
   "version": "1.2.1",
   "date": "2026-12-24",
   "notes": "New: the app icon fills its space, so it is as big as other taskbar icons."
