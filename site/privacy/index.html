@@ -41,7 +41,8 @@
 <p>To make Print Screen, Win+Shift+S and Win+Shift+R work, the app watches for those keys. It doesn't record, store or send any key presses; every other key goes straight on to Windows.</p>
 <p>The only time it goes online is the update check: once a day it downloads <code>version.json</code> from this website (and, when you choose to update, the new app file). Your IP address and the app version reach Cloudflare, which hosts this site. You can switch the check off in Settings.</p>
 <h2>This website</h2>
-<p>No cookies, no analytics, no ads, no tracking scripts. The site is hosted by Cloudflare Pages; Cloudflare processes your IP address to deliver the pages and protect them against attacks (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare's privacy policy</a>). Fonts and pictures are served from this site itself.</p>
+<p>No cookies, no ads. The site is hosted by Cloudflare Pages; Cloudflare processes your IP address to deliver the pages and protect them against attacks (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare's privacy policy</a>). Fonts and pictures are served from this site itself.</p>
+<p>Live visitor counter: while a page is open, it keeps a connection to our counter, which holds your country (as Cloudflare reports it) and the page you are on, only in memory. To count each device once per day, a one-way code is made from your IP address, your browser name and a random value that changes every day; the codes are deleted every day at midnight UTC. Kept are only totals: visits per country and day for 30 days, and the most people online at once. No IP address, cookie or identifier is stored. Legal basis: Art. 6(1)(f) GDPR (visitor statistics without personal profiles); you can object under Art. 21 GDPR.</p>
 <h2>Contact</h2>
 <p>Questions about privacy: see <a href="/contact/">Contact</a>. Responsible: KianFloppa, see the <a href="https://mein.online-impressum.de/kianfloppa/" rel="noopener">legal imprint</a>.</p>
 </div>
@@ -50,5 +51,6 @@
 <div id="kf-footer" data-by="Made by" data-links="Legal imprint|https://mein.online-impressum.de/kianfloppa/;Privacy|/privacy/;Terms|/legal/;Source code|https://github.com/KianFloppa/floppa-shot" data-note="Only official download: floppashot.pages.dev. Not affiliated with Microsoft. Windows is a trademark of Microsoft Corporation."></div>
 </div></footer>
 <script src="/assets/kf-footer.js?v=a810d26e81" defer></script>
+<script src="/now/count.js" defer></script>
 </body>
 </html>
