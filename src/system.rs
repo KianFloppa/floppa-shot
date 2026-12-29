@@ -323,3 +323,32 @@ mod linux {
 pub fn open_url(url: &str) {
     open_uri(url);
 }
+
+/// A game has nearly filled the graphics card. Every window of ours takes from the same memory, and with a full card the whole desktop can
+/// stop (FloppaOS, 2026-12-29), so then the windows are drawn by the processor. Mesa's drivers say it in /sys (AMD); others: false
+#[cfg(target_os = "linux")]
+pub fn graphics_memory_is_low() -> bool { low_in(std::path::Path::new("/sys/class/drm")) }
+#[cfg(target_os = "linux")]
+fn low_in(drm: &std::path::Path) -> bool {
+    let number = |d: &std::path::Path, f: &str| std::fs::read_to_string(d.join(f)).ok()?.trim().parse::<u64>().ok();
+    let cards = std::fs::read_dir(drm).into_iter().flatten().flatten().map(|e| e.path().join("device"));
+    // the biggest one: the card inside a processor always has little
+    let biggest = cards.filter_map(|d| Some((number(&d, "mem_info_vram_total")?, number(&d, "mem_info_vram_used")?))).max();
+    biggest.is_some_and(|(all, used)| all >= 2 << 30 && all.saturating_sub(used) < 700 << 20)
+}
+#[cfg(all(test, target_os = "linux"))]
+mod memory_tests {
+    #[test]
+    fn a_full_card() {
+        let d = std::env::temp_dir().join(format!("shot-drm-{}", std::process::id()));
+        let card = |n: &str, all: u64, used: u64| { let c = d.join(n).join("device"); std::fs::create_dir_all(&c).unwrap(); std::fs::write(c.join("mem_info_vram_total"), format!("{all}\n")).unwrap(); std::fs::write(c.join("mem_info_vram_used"), format!("{used}\n")).unwrap(); };
+        assert!(!super::low_in(&d));
+        card("card0", 512 << 20, 500 << 20);
+        assert!(!super::low_in(&d), "only a small one");
+        card("card1", 16 << 30, 10 << 30);
+        assert!(!super::low_in(&d));
+        card("card1", 16 << 30, (16 << 30) - (400 << 20));
+        assert!(super::low_in(&d));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

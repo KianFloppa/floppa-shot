@@ -222,6 +222,12 @@ fn main() {
     if let Some(i) = icon {
         vp = vp.with_icon(i);
     }
+    #[cfg(target_os = "linux")]
+    if system::graphics_memory_is_low() {
+        // Nothing runs in this process yet, so nobody else reads the environment
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        eprintln!("the graphics card's memory is nearly full: drawing with the processor this time");
+    }
     let options = eframe::NativeOptions { viewport: vp, ..Default::default() };
     let selftest = args.selftest.clone();
     let res = eframe::run_native("Floppa Shot", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))));
