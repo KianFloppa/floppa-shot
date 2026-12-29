@@ -1,13 +1,13 @@
 {
-  "version": "1.2.4",
-  "notes": "Asks once whether it may update itself. With a yes it looks once a day and puts the new version in place, which counts from the next start. Until you answer, and with a no, it never looks.",
+  "version": "1.2.5",
+  "notes": "Linux: Floppa Shot draws its windows without the graphics card now. Same look and same features, but it needs about half the memory while you take a picture, less than a third in its main window, and no graphics memory at all, so it takes nothing away from a game. Dragging a selection costs about a tenth of the processor time.",
   "date": "2026-12-29",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "104b5e5b8484568009376c350bcdebfbb56e74e9a47f4f82913396cdae94f86c"
+    "sha256": "0f26ca9ef84c1edbc45b955bce53f4f374c392087193a9ab08db1086d91347cd"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "7b0856993b93251ada9f66728f006fab5eb0569e3c2cdf5251702175783ccae7"
+    "sha256": "5404735cfd92b43de7798e804110fbe22dc6cf158d03852c5d01a29bf1ca7639"
   }
 }
