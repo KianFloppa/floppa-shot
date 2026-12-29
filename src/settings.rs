@@ -33,7 +33,10 @@ pub struct Settings {
     pub keep_snipping_tool_removed: bool,
     /// close Windows' own capture screen if it opens and use Floppa Shot instead
     pub replace_windows_capture: bool,
+    /// updates itself: looks once a day and installs
     pub check_updates: bool,
+    /// "Allow automatic updates?" was answered
+    pub updates_asked: bool,
     pub last_update_check: i64,
     pub skipped_version: String,
     pub pen_color: [u8; 4],
@@ -63,6 +66,7 @@ impl Default for Settings {
             keep_snipping_tool_removed: false,
             replace_windows_capture: true,
             check_updates: true,
+            updates_asked: false,
             last_update_check: 0,
             skipped_version: String::new(),
             pen_color: [0xE0, 0x45, 0x45, 255],
@@ -73,6 +77,16 @@ impl Default for Settings {
             record_dir: None,
             tray_icon: true,
         }
+    }
+}
+
+impl Settings {
+    /// Asked once, also in copies from before the question; not when somebody already switched it off
+    pub fn ask_updates(&self) -> bool {
+        self.check_updates && !self.updates_asked
+    }
+    pub fn auto_update(&self) -> bool {
+        self.check_updates && self.updates_asked
     }
 }
 

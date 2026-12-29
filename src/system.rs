@@ -37,7 +37,7 @@ mod win {
         install_dir().join("FloppaShot.exe")
     }
     fn current_exe() -> PathBuf {
-        std::env::current_exe().unwrap_or_default()
+        crate::update::exe().unwrap_or_default()
     }
     fn same(a: &std::path::Path, b: &std::path::Path) -> bool {
         let ca = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
@@ -248,7 +248,7 @@ mod linux {
     /// Installed by the system's package manager (FloppaOS ships it this way): it brings the menu entry,
     /// the keys and the updates, so the app must not install or update a second copy of itself.
     pub fn packaged() -> bool {
-        std::env::current_exe().map(|e| e.starts_with("/usr")).unwrap_or(false)
+        crate::update::exe().map(|e| e.starts_with("/usr")).unwrap_or(false)
     }
     pub fn installed_exe() -> PathBuf {
         if packaged() {
@@ -270,7 +270,7 @@ mod linux {
     pub fn install() -> Result<(), String> {
         let exe = installed_exe();
         std::fs::create_dir_all(exe.parent().unwrap()).map_err(|e| e.to_string())?;
-        let cur = std::env::current_exe().map_err(|e| e.to_string())?;
+        let cur = crate::update::exe().map_err(|e| e.to_string())?;
         if cur != exe {
             let _ = std::fs::remove_file(&exe);
             std::fs::copy(&cur, &exe).map_err(|e| e.to_string())?;
@@ -299,7 +299,7 @@ mod linux {
     }
     pub fn set_tray_autostart(on: bool) -> Result<(), String> {
         let f = own_tray_entry();
-        let exe = if in_menu() || packaged() { installed_exe() } else { std::env::current_exe().map_err(|e| e.to_string())? };
+        let exe = if in_menu() || packaged() { installed_exe() } else { crate::update::exe().map_err(|e| e.to_string())? };
         std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
         let hidden = if on { "" } else { "Hidden=true\n" };
         std::fs::write(&f, format!("[Desktop Entry]\nType=Application\nName=Floppa Shot tray icon\nExec=\"{}\" --tray\nIcon=floppa-shot\nTerminal=false\nNoDisplay=true\n{hidden}", exe.display())).map_err(|e| e.to_string())

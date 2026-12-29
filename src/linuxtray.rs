@@ -251,7 +251,7 @@ pub fn window_icon(app_id: &str, name: &str, png: &[u8]) {
     let data = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/share"));
     let entry = data.join("applications").join(format!("{app_id}.desktop"));
     let old = std::fs::read_to_string(&entry).unwrap_or_default();
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = crate::update::exe() else { return };
     if !old.is_empty() && !hidden_entry(&old) {
         return; // a real one
     }

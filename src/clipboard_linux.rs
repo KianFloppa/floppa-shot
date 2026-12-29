@@ -24,7 +24,7 @@ impl Holder {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let Ok(exe) = std::env::current_exe() else { return false };
+        let Ok(exe) = crate::update::exe() else { return false };
         let exe = exe.display().to_string();
         let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
         let Ok(mut c) = Command::new(exe).args(["--hold-clipboard", kind]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn() else {

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 fn exe() -> Option<PathBuf> {
     // after an update Linux calls the running file "... (deleted)": the new one is at the same place without that
-    let e = std::env::current_exe().ok()?.display().to_string();
+    let e = crate::update::exe().ok()?.display().to_string();
     Some(PathBuf::from(e.strip_suffix(" (deleted)").unwrap_or(&e)))
 }
 
