@@ -1,13 +1,13 @@
 {
-  "version": "1.2.2",
-  "notes": "Linux: a screenshot now stays in the clipboard after Floppa Shot closes, and the popup sits at the bottom right instead of the middle of the screen.",
-  "date": "2026-12-24",
+  "version": "1.2.3",
+  "notes": "Linux: when a game has nearly filled the graphics card's memory, Floppa Shot draws with the processor instead, so a screenshot no longer needs memory the card doesn't have.",
+  "date": "2026-12-29",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "22ea2a1beebe8f2a51d324f4a97925efff4760ecffada950140717fa27ee737b"
+    "sha256": "8c1bb9116bdc87fe874caae97971779846aed01e4edcceb010d91b41a1d0a162"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "4ff6658f03268736d28ce64f00ba5bf39bfcd498d45415ecfe422a106425a039"
+    "sha256": "303562c2a6ca4a4e7d78d94bbd0c70b9c44138bf0019387518e0ac0ffd2d356f"
   }
 }
