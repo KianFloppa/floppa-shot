@@ -775,6 +775,10 @@ struct Run<A, F> {
     next: Option<Instant>,
     last: Instant,
     drawn: Instant,
+    /// the desktop has asked for a next picture before. One that never does hides nothing, it just never asks
+    asks: bool,
+    /// somebody clicked or typed since the last picture: whatever the desktop asks for, the window is there
+    used: bool,
     /// the next picture is our own wish
     asked: bool,
     /// the desktop asks for no picture while a window is hidden: at this time the app gets its turn anyway
@@ -785,7 +789,7 @@ struct Run<A, F> {
 }
 
 /// So long may a picture that is wanted take
-const LATE: Duration = Duration::from_millis(250);
+const LATE: Duration = Duration::from_millis(100);
 
 impl<A: App, F: FnOnce(&Context, &Window) -> Result<A, Error>> Run<A, F> {
     fn start(&mut self, el: &ActiveEventLoop) -> Result<(), Error> {
@@ -799,7 +803,7 @@ impl<A: App, F: FnOnce(&Context, &Window) -> Result<A, Error>> Run<A, F> {
 
     fn draw(&mut self, el: &ActiveEventLoop) -> Result<(), Error> {
         let Some(app) = &mut self.app else { return Ok(()) };
-        (self.next, self.late, self.last) = (None, None, Instant::now());
+        (self.next, self.late, self.last, self.used) = (None, None, Instant::now(), false);
         let mut now = self.windows.borrow_mut().input(&self.ctx, ViewportId::ROOT);
         if let Some(mut k) = self.kept.take() {
             k.append(now);
@@ -915,6 +919,7 @@ impl<A: App, F: FnOnce(&Context, &Window) -> Result<A, Error>> ApplicationHandle
             WindowEvent::RedrawRequested if !self.asked && self.drawn.elapsed() < Duration::from_millis(3) => return,
             WindowEvent::RedrawRequested => {
                 self.windows.borrow_mut().again = !std::mem::take(&mut self.asked);
+                self.asks |= self.ctx.cumulative_pass_nr() > 0;
                 let r = self.draw(el);
                 self.drawn = Instant::now();
                 return self.check(el, r);
@@ -937,6 +942,8 @@ impl<A: App, F: FnOnce(&Context, &Window) -> Result<A, Error>> ApplicationHandle
         if o.input.on_window_event(&o.window, &e).repaint || matches!(e, WindowEvent::CloseRequested) {
             o.window.request_redraw();
             self.asked = true;
+            self.used |= matches!(e, WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_) | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::Focused(true));
+            self.late.get_or_insert(Instant::now() + LATE);
         }
     }
 
@@ -948,9 +955,10 @@ impl<A: App, F: FnOnce(&Context, &Window) -> Result<A, Error>> ApplicationHandle
         }
         if self.late.is_some_and(|t| t <= now) {
             self.late = None;
-            // with further windows, or when its own one is only there to keep it going, the app needs its whole turn
+            // A desktop that has asked before and now doesn't has hidden the window: what the app does without one is enough then. With
+            // further windows, or when its own one is only there to keep it going, the app needs its whole turn as well
             let w = self.windows.borrow();
-            let whole = !self.app.as_ref().is_some_and(App::hidden_is_enough) || w.all.len() > 1 || w.all.get(&ViewportId::ROOT).is_some_and(|o| o.window.inner_size().width.max(o.window.inner_size().height) < 9);
+            let whole = self.used || !self.asks || !self.app.as_ref().is_some_and(App::hidden_is_enough) || w.all.len() > 1 || w.all.get(&ViewportId::ROOT).is_some_and(|o| o.window.inner_size().width.max(o.window.inner_size().height) < 9);
             drop(w);
             if whole {
                 let r = self.draw(el);
@@ -994,7 +1002,7 @@ pub fn run_on<A: App>(x11: bool, how: ViewportBuilder, make: impl FnOnce(&Contex
             let _ = to.send_event(Again(when, i.current_cumulative_pass_nr, i.viewport_id));
         }
     });
-    let mut r = Run { ctx, how, make: Some(make), app: None, windows: Shared::default(), next: None, last: Instant::now(), drawn: Instant::now(), asked: false, late: None, kept: None, failed: None };
+    let mut r = Run { ctx, how, make: Some(make), app: None, windows: Shared::default(), next: None, last: Instant::now(), drawn: Instant::now(), asks: false, used: false, asked: false, late: None, kept: None, failed: None };
     el.run_app(&mut r)?;
     r.failed.map_or(Ok(()), Err)
 }
