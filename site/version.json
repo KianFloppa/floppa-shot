@@ -1,13 +1,13 @@
 {
-  "version": "1.2.3",
-  "notes": "Linux: when a game has nearly filled the graphics card's memory, Floppa Shot draws with the processor instead, so a screenshot no longer needs memory the card doesn't have.",
+  "version": "1.2.4",
+  "notes": "Asks once whether it may update itself. With a yes it looks once a day and puts the new version in place, which counts from the next start. Until you answer, and with a no, it never looks.",
   "date": "2026-12-29",
   "windows": {
     "file": "FloppaShot.exe",
-    "sha256": "8c1bb9116bdc87fe874caae97971779846aed01e4edcceb010d91b41a1d0a162"
+    "sha256": "104b5e5b8484568009376c350bcdebfbb56e74e9a47f4f82913396cdae94f86c"
   },
   "linux": {
     "file": "floppa-shot-linux-x86_64",
-    "sha256": "303562c2a6ca4a4e7d78d94bbd0c70b9c44138bf0019387518e0ac0ffd2d356f"
+    "sha256": "7b0856993b93251ada9f66728f006fab5eb0569e3c2cdf5251702175783ccae7"
   }
 }
