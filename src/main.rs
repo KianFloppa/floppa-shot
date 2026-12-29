@@ -222,15 +222,16 @@ fn main() {
     if let Some(i) = icon {
         vp = vp.with_icon(i);
     }
+    // without Wayland the graphics card draws (window/)
     #[cfg(target_os = "linux")]
-    if system::graphics_memory_is_low() {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && system::graphics_memory_is_low() {
         // Nothing runs in this process yet, so nobody else reads the environment
         std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
         eprintln!("the graphics card's memory is nearly full: drawing with the processor this time");
     }
     let options = eframe::NativeOptions { viewport: vp, ..Default::default() };
     let selftest = args.selftest.clone();
-    let res = eframe::run_native("Floppa Shot", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))));
+    let res = floppa_window::open("Floppa Shot", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))));
     ipc::clear();
     if let Err(e) = res {
         // a windowed app has no console: leave the reason in a file
