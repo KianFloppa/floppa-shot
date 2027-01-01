@@ -25,7 +25,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "site"
 SRC = ROOT / "tools" / "site"
 HOST = "https://floppashot.pages.dev"
-PATREON = "https://www.patreon.com/c/kianfloppa"
 IMPRINT = "https://mein.online-impressum.de/kianfloppa/"
 CONTACT = "https://floppaland.com/contact/"
 DISCORD = "https://discord.gg/eMkAEEGpPB"
@@ -90,7 +89,7 @@ def header(path):
 
 
 FOOTER = f"""<footer class="foot"><div class="wrap">
-<div id="kf-footer" data-by="Made by" data-links="Legal imprint|{IMPRINT};Privacy|/privacy/;Terms|/legal/;Source code|{GITHUB}" data-note="Only official download: floppashot.pages.dev. Not affiliated with Microsoft. Windows is a trademark of Microsoft Corporation."></div>
+<div id="kf-footer" data-by="Made by" data-links="Privacy|/privacy/;Terms|/legal/;Source code|{GITHUB}" data-note="Only official download: floppashot.pages.dev. Not affiliated with Microsoft. Windows is a trademark of Microsoft Corporation."></div>
 </div></footer>
 <script src="/assets/kf-footer.js?v={asset_v('kf-footer.js')}" defer></script>
 <script src="/now/count.js" defer></script>"""
@@ -206,11 +205,7 @@ def home():
 <h2>The editor</h2>
 <img class="shot wide" src="/assets/shot-editor.png" width="1000" height="560" alt="The Floppa Shot editor with a red box, an arrow and a blurred area on a screenshot" loading="lazy">
 </div>
-<div class="wrap"><div class="more"><h2>More free tools</h2><div class="more-list"><a href="https://floppanotepad.pages.dev/"><img src="/assets/more-floppa-notepad.png" alt="" width="40" height="40" loading="lazy"><span><b>Floppad</b>A fast notepad without AI or bloat. Replaces Windows Notepad.</span></a><a href="https://floppamedia.pages.dev/"><img src="/assets/more-floppa-media.png" alt="" width="40" height="40" loading="lazy"><span><b>Floppa Media</b>Pictures, videos and music in one fast player. Replaces Photos and Media Player.</span></a></div></div></div>
-<div class="wrap"><div class="support">
-<p><b>Free, no ads, no account.</b> Made by KianFloppa. Support on Patreon means more time for Floppa Shot and my other game projects and content.</p>
-<a class="btn-line" href="{PATREON}" rel="noopener">Support on Patreon</a>
-</div></div>"""
+<div class="wrap"><div class="more"><h2>More free tools</h2><div class="more-list"><a href="https://floppanotepad.pages.dev/"><img src="/assets/more-floppa-notepad.png" alt="" width="40" height="40" loading="lazy"><span><b>Floppad</b>A fast notepad without AI or bloat. Replaces Windows Notepad.</span></a><a href="https://floppamedia.pages.dev/"><img src="/assets/more-floppa-media.png" alt="" width="40" height="40" loading="lazy"><span><b>Floppa Media</b>Pictures, videos and music in one fast player. Replaces Photos and Media Player.</span></a></div></div></div>"""
     page("/", "Floppa Shot: free, fast screenshot tool (Snipping Tool replacement)", SHORT, main, ld=[SITE_LD, APP_LD],
          extra_head=f'<meta name="msvalidate.01" content="{BING}">\n')
 
@@ -290,7 +285,6 @@ def download():
 <p>Linux: <code class="hash">{VERSION["linux"]["sha256"]}</code></p>
 </details>
 <p class="small">Everything the app can do is on the <a href="/features/">features page</a>. Every version is in the <a href="/patch-notes/">patch notes</a>.</p>
-<p class="small">Floppa Shot is free. If it helps you, you can <a href="{PATREON}" rel="noopener">support it on Patreon</a>.</p>
 </div>"""
     page("/download/", "Download – Floppa Shot",
          f"Download Floppa Shot {VER} for Windows or Linux for free, and what to click when your browser or SmartScreen warns you about the new app.",
